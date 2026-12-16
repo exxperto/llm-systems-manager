@@ -1411,6 +1411,7 @@ Measurements are the newest Benchmark · Live run per host. A run older than the
       <button class="sub-tab-btn active" id="subTabBtnLlmLlamacpp" onclick="switchSubTab('llm','llamacpp')">llama.cpp</button>
       <button class="sub-tab-btn" id="subTabBtnLlmLmstudio" onclick="switchSubTab('llm','lmstudio')">LM Studio</button>
       <button class="sub-tab-btn" id="subTabBtnLlmVllm" style="display:none;" onclick="switchSubTab('llm','vllm')">vLLM</button>
+      <button class="sub-tab-btn" id="subTabBtnLlmEngines" onclick="switchSubTab('llm','engines')">Engines</button>
       <button class="sub-tab-btn" id="subTabBtnLlmTools" onclick="switchSubTab('llm','tools')"><span class="subtab-dot" id="toolsRunDot"></span>Tools</button>
     </div>
   </div>
@@ -1601,6 +1602,27 @@ Measurements are the newest Benchmark · Live run per host. A run older than the
         </div>
         <div class="sub" style="margin-top:6px;color:var(--fg-dim);">
           Requires <code>VLLM_LORA_ENABLED: true</code> in the agent config and <code>--enable-lora</code> on the server (trusted environments only).
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Mutually exclusive local engines and stable front -->
+  <div id="llm-engines" class="sub-tab-panel" style="padding:8px 20px 20px;">
+    <div class="llm-section" id="enginesSection">
+      <div class="llm-section-title">
+        Engines on one host
+        <span style="color:var(--fg-faint);font-weight:normal;margin-left:8px;text-transform:none;letter-spacing:0;">— stop one / start another behind a stable endpoint</span>
+      </div>
+      <div class="llm-section-body">
+        <div class="llm-toolbar">
+          <label for="engineHostSel" style="color:var(--fg-muted);font-size:0.85em;">Host</label>
+          <select id="engineHostSel" class="select" onchange="enginesLoadForHost(this.value)"></select>
+          <button class="mcbtn mcbtn-ghost mcbtn-sm" onclick="enginesRefresh()"><span class="ic">↻</span> Refresh</button>
+          <span id="enginesStatus" class="sub"></span>
+        </div>
+        <div id="enginesRoot" style="margin-top:10px;">
+          <div class="sub">Open this tab to inspect registered engines.</div>
         </div>
       </div>
     </div>
@@ -2280,6 +2302,7 @@ Measurements are the newest Benchmark · Live run per host. A run older than the
 <script src="/static/js/quality.js"></script>
 <script src="/static/js/lmstudio.js"></script>
 <script src="/static/js/vllm.js"></script>
+<script src="/static/js/engines.js"></script>
 <script src="/static/js/report-card.js"></script>
 <script src="/static/js/tools.js"></script>
 <script src="/static/js/energy.js"></script>

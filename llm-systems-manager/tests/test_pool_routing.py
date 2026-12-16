@@ -237,7 +237,7 @@ def test_agents_list_includes_pool_providers(monkeypatch):
     _patch(monkeypatch, {})
     body = _admin_client().get("/api/agents").get_json()
     got = {p["name"]: p for p in body["pool_providers"]}
-    assert set(got) == {"llama", "vllm", "lms"}
+    assert set(got) == {"llama", "vllm", "lms", "basalt"}
     assert got["vllm"]["label"] == "vLLM"
     assert got["vllm"]["pin_key"] == "vllm_model_pins"
     assert got["llama"]["pin_key"] == "llama_model_pins"

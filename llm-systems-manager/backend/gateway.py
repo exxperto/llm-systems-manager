@@ -28,6 +28,7 @@ import provider_state
 import providers
 import proxies
 import stream_pool
+import engines
 from config.unified_config import settings
 
 log = logging.getLogger("llm-systems-manager.gateway")
@@ -235,6 +236,8 @@ def _candidates(model_id, agent_id, provider="llama", advance_rr=True, affinity=
 
     def _add(agent):
         aid = (agent or {}).get("agent_id")
+        if agent and provider in engines.grouped_engine_types(agent):
+            return
         if agent and aid and aid not in seen and (include_held or agent_registry.hold_until(agent) is None):
             seen.add(aid)
             ordered.append(agent)
@@ -1122,6 +1125,8 @@ def _fetch_provider_models(provider: str, serving: "dict | None" = None,
     serving accumulates model_id -> [agent_ids] of resident entries; catalog every listed entry."""
     merged, seen = [], {}
     for agent in _candidates(None, None, provider, advance_rr=False, include_held=True):
+        if provider in engines.grouped_engine_types(agent):
+            continue
         r, _tried, _err = agent_registry.agent_request(
             "GET", agent, _MODELS_PATHS[provider],
             headers={"Authorization": f"Bearer {agent.get('token') or ''}"},
@@ -1377,6 +1382,9 @@ def _host_busy(provider: str, sample: dict) -> int:
         return 0
     if provider == "vllm":
         rr = (s.get("vllm") or {}).get("requests_running")
+        return max(0, int(rr)) if isinstance(rr, (int, float)) else 0
+    if provider == "basalt":
+        rr = (s.get("basalt") or {}).get("requests_running")
         return max(0, int(rr)) if isinstance(rr, (int, float)) else 0
     if provider == "lms":
         return sum(1 for r in (s.get("ps") or [])

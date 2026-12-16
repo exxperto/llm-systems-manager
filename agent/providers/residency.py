@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-PROVIDERS = ("llama", "vllm", "lms")
+PROVIDERS = ("llama", "vllm", "basalt", "lms")
 STATUSES = ("loading", "loaded", "sleeping", "unloaded", "downloading", "failed", "unknown")
 AGGREGATES = ("active", "loading", "sleeping", "idle", "off", "unknown")
 SERVER_STATES = ("up", "down", "unknown")

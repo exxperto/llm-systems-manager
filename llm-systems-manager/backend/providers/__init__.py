@@ -104,3 +104,4 @@ def pool_provider_names() -> list[str]:
 from . import llama  # noqa: E402, F401
 from . import lms    # noqa: E402, F401
 from . import vllm   # noqa: E402, F401
+from . import basalt # noqa: E402, F401

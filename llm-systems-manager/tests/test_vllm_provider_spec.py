@@ -133,7 +133,8 @@ def test_gateway_paths_generated_from_registry():
     }
     assert gateway._MODELS_PATHS == {"llama": "/llama/models",
                                      "lms": "/lms/models",
-                                     "vllm": "/vllm/models"}
+                                     "vllm": "/vllm/models",
+                                     "basalt": "/basalt/models"}
 
 
 def test_api_config_emits_vllm_present():

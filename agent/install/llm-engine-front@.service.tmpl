@@ -1,0 +1,16 @@
+[Unit]
+Description=LLM Systems stable OpenAI engine front (%i)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=__USER__
+ExecStart=__PYTHON__ __AGENT_DIR__/engine_front.py --config __STATE_DIR__/front-%i.json
+Restart=always
+RestartSec=2
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -217,6 +217,7 @@ import bench_baseline  # type: ignore[import-not-found]  # noqa: E402  # leaf, n
 import tool_activity  # type: ignore[import-not-found]  # noqa: E402  # leaf, no cycle; #775
 import tool_queue  # type: ignore[import-not-found]  # sibling; #897
 import gateway_usage  # type: ignore[import-not-found]  # noqa: E402  # leaf, no cycle; #502
+import engines  # type: ignore[import-not-found]  # noqa: E402  # engine groups
 import discord_bot  # type: ignore[import-not-found]  # noqa: E402  # leaf, no cycle; #471
 import tower        # type: ignore[import-not-found]  # noqa: E402  # leaf, no cycle; #924
 import tower_tools  # type: ignore[import-not-found]  # noqa: E402  # leaf, no cycle; #924
@@ -2095,6 +2096,7 @@ def get_config():
             "llama_present": caps["llama"],
             "lms_present":   caps["lms"],
             "vllm_present":  caps.get("vllm", False),
+            "basalt_present": caps.get("basalt", False),
         },
     })
 
@@ -4102,6 +4104,62 @@ def vllm_lora_unload():
                                     json=flask_request.get_json(force=True), timeout=90)
 
 
+# --- Basalt: native model lifecycle, metrics and OpenAI-compatible passthrough ---
+
+@app.route("/api/basalt/metrics")
+def get_basalt_metrics():
+    return jsonify(_provider_metrics_payload("basalt"))
+
+
+@app.route("/api/basalt/models")
+def basalt_models():
+    return proxies.proxy_to_primary("basalt", "GET", "/basalt/models")
+
+
+@app.route("/api/basalt/server/status")
+def basalt_server_status():
+    return proxies.proxy_to_primary("basalt", "GET", "/basalt/server/status")
+
+
+@app.route("/api/basalt/server/start", methods=["POST"])
+def basalt_server_start():
+    return proxies.proxy_to_primary("basalt", "POST", "/basalt/server/start")
+
+
+@app.route("/api/basalt/server/stop", methods=["POST"])
+def basalt_server_stop():
+    return proxies.proxy_to_primary("basalt", "POST", "/basalt/server/stop")
+
+
+@app.route("/api/basalt/server/restart", methods=["POST"])
+def basalt_server_restart():
+    return proxies.proxy_to_primary("basalt", "POST", "/basalt/server/restart", timeout=120)
+
+
+@app.route("/api/basalt/server/log")
+def basalt_server_log():
+    return proxies.proxy_to_primary("basalt", "GET", "/basalt/log/tail")
+
+
+@app.route("/api/basalt/log/stream")
+def basalt_log_stream():
+    return proxies.proxy_stream_to_primary("basalt", "/basalt/log/stream", read_timeout=30)
+
+
+@app.route("/api/basalt/load", methods=["POST"])
+def basalt_load():
+    return proxies.proxy_to_primary(
+        "basalt", "POST", "/basalt/load",
+        json=flask_request.get_json(force=True) or {}, timeout=900)
+
+
+@app.route("/api/basalt/unload", methods=["POST"])
+def basalt_unload():
+    return proxies.proxy_to_primary(
+        "basalt", "POST", "/basalt/unload",
+        json=flask_request.get_json(force=True) or {}, timeout=300)
+
+
 # --- vLLM benchmark (vllm bench serve) — pure proxy, subprocess lives on the agent ---
 
 @app.route("/api/vllm/bench/run", methods=["POST"])
@@ -4356,6 +4414,7 @@ AUDIT_EVENT_GROUPS: list[dict] = [
         {"key": "agent.control", "label": "Restart / self-update / redeploy / hold", "default_on": True},
         {"key": "agent.config", "label": "Config file edits", "default_on": True},
         {"key": "agent.roles", "label": "Primary / pool / host role", "default_on": True},
+        {"key": "agent.engine", "label": "Engine groups / switch / membership", "default_on": True},
         {"key": "agent.collection", "label": "Pause / resume collection", "default_on": True},
         {"key": "agent.tls", "label": "Push CA · cert bundle", "default_on": True}]},
     {"key": "user", "title": "Users & access", "events": [
@@ -4448,6 +4507,10 @@ _AUDIT_LABELS: dict[str, str] = {
     "model.build": "Started a llama.cpp build", "model.cache-prune": "Pruned the model cache",
     "model.cache-rm": "Removed a cached model",
     "tools.autotune": "Started an autotune run", "tools.vllm-bench": "Started a vLLM benchmark",
+    "engine.switch": "Switched the active engine on a host",
+    "engine.group.save": "Saved an engine group on a host",
+    "engine.member.add": "Added an engine to a host group",
+    "engine.member.remove": "Removed an engine from a host group",
     "lms.load-prefs.save": "Saved LM Studio load preferences", "lms.load-prefs.delete": "Removed LM Studio load preferences",
     "autotune.batch": "Started an overnight autotune batch",
     "autotune.batch-cancel": "Cancelled an overnight autotune batch",
@@ -4583,6 +4646,17 @@ _AUDIT_ROUTES += [
      f"agent.{_p}-pool", "agent.roles")
     for _p in providers.pool_provider_names()
 ]
+
+_AUDIT_ROUTES += [
+    ("POST", re.compile(r"^/api/agents/(?P<t>[^/]+)/engine-groups/[^/]+/switch$"),
+     "engine.switch", "agent.engine"),
+    ("PUT", re.compile(r"^/api/agents/(?P<t>[^/]+)/engine-groups/[^/]+$"),
+     "engine.group.save", "agent.engine"),
+    ("PUT", re.compile(r"^/api/agents/(?P<t>[^/]+)/engine-groups/[^/]+/members/[^/]+$"),
+     "engine.member.add", "agent.engine"),
+    ("DELETE", re.compile(r"^/api/agents/(?P<t>[^/]+)/engine-groups/[^/]+/members/[^/]+$"),
+     "engine.member.remove", "agent.engine"),
+]
 _AUDIT_ROUTES += [
     ("POST", re.compile(rf"^/api/admin/{re.escape(_p)}-pins$"), f"config.{_p}-pins", "config.pins")
     for _p in providers.names()
@@ -4594,7 +4668,7 @@ _AUDIT_ROUTES += [
 _AUDIT_GET_PATHS = ("/api/admin/backup-archive/",)
 
 _AUDIT_PATH_PREFIXES = ("/api/admin/", "/api/agents/", "/api/llm/", "/api/lmstudio/",
-                        "/api/config/", "/api/vllm/", "/api/autopilot", "/api/terminal/",
+                        "/api/config/", "/api/vllm/", "/api/basalt/", "/api/autopilot", "/api/terminal/",
                         "/api/lms/terminal/", "/api/reportcard/", "/api/alarm/",
                         "/api/account/", "/api/layout", "/login", "/logout",
                         "/api/benchmark/live/baselines", "/api/tower/", "/api/jobs")
@@ -6779,6 +6853,7 @@ model_profiles.register_routes(app, ctx, profiles_path=DATA_DIR / "model_profile
 lms_load_prefs.configure(DATA_DIR / "lms_load_prefs.json")
 import gateway  # type: ignore[import-not-found]  # sibling; #214
 gateway.register_routes(app, ctx)
+engines.register_routes(app, ctx)
 import store_reconcile  # type: ignore[import-not-found]  # sibling; #1009
 
 
@@ -7225,7 +7300,7 @@ def _telemetry_provider_mix() -> dict:
     for a in agent_registry.load_agents()["agents"].values():
         if a.get("status") != "approved":
             continue
-        for cap in ("llama", "lms", "vllm"):
+        for cap in ("llama", "lms", "vllm", "basalt"):
             if (a.get("capabilities") or {}).get(cap):
                 mix[cap] = mix.get(cap, 0) + 1
     return mix

@@ -2319,3 +2319,81 @@ Ingests OpenTelemetry trace spans. Each span is recorded as a duration metric.
 Ingests OpenTelemetry log records. Each record is recorded as a log-count metric.
 
 **Attributes → tags.** Resource, data-point, span and log attributes become InfluxDB tags under a bounded policy (`[alarm_engine.otlp]`): identifier, network-endpoint and free-text keys are dropped, numeric attributes are stored as extra fields on the point, and the remaining string tags are capped per key (`tag_value_cap`, later values become `other`) and per point (`max_tags`). `service.name` becomes `source`, `host.name` becomes `hostname`; span status/kind and log severity are always tagged. See *Deployment → OpenClaw Telemetry (OTLP)* for the full rule set and the `tag_allow` / `tag_deny` overrides.
+
+---
+
+## Basalt
+
+Basalt is registered as a first-class provider (`basalt`). The agent collects
+`/v1/models`, `/health` and Prometheus `basalt_*` metrics, shows all models
+with their load state, and exposes model load/unload, journal logs and OpenAI
+passthrough. Client routes mirror vLLM:
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /api/basalt/metrics` | Latest Basalt sample (`?agent=`, `?light=1`) |
+| `GET /api/basalt/models` | Models and load states from the agent |
+| `GET /api/basalt/server/status` | systemd status text |
+| `POST /api/basalt/server/start`, `/stop`, `/restart` | Lifecycle for an **ungrouped** engine; `409` for a grouped provider type |
+| `GET /api/basalt/server/log`, `/api/basalt/log/stream` | Journal tail / SSE |
+| `POST /api/basalt/load`, `/unload` | Body `{"model":"<id>"}`; forwarded to Basalt `/v1/load` and `/v1/unload` |
+
+The generic gateway adds `/api/gateway/basalt/v1/...` while `basalt` is
+gateway-enabled. Engines in a local exclusive group are excluded from the
+generic gateway index; use their stable front URL instead.
+
+Agent configuration: `BASALT_ENABLED`, `BASALT_API_URL` (default
+`http://127.0.0.1:8080`), `BASALT_SYSTEMD_UNIT` (default `basalt.service`) and
+optional `BASALT_API_KEY_FILE`.
+
+---
+
+## Engine groups on one host
+
+These manager routes require an admin session and are thin authenticated
+proxies to the selected agent. Switch jobs are owned by the agent, not the
+manager. Authorization headers, CSRF handling and audit apply as on other
+admin routes.
+
+### `GET /api/agents/<agent_id>/engines`
+
+Returns registered engines without secret paths, groups, each group's front
+phase/active engine/in-flight count, last committed engines and recent switch
+jobs. A `fronts` entry may be unavailable when the local front service is not
+installed or not running.
+
+### `PUT /api/agents/<agent_id>/engine-groups/<group>`
+
+Creates or updates the group. Body fields: `public_listen` (`host:port`),
+`public_models` (non-empty list), `gpu` (int or null), `drain_timeout_s`,
+`stop_timeout_s`, `ready_timeout_s`, `public_api_keys_sha256` (hex digests)
+and optional `members`. Membership references registered engine ids.
+
+### `PUT /api/agents/<agent_id>/engine-groups/<group>/members/<engine_id>`
+
+Adds a registered, ungrouped engine. Body `{min_free_vram_mib,
+required_models?}`. Required models default to the group's public models and
+must include all of them. One engine of each supported type is allowed per
+group; an engine may belong to only one group.
+
+### `DELETE /api/agents/<agent_id>/engine-groups/<group>/members/<engine_id>`
+
+Removes membership. It does not change the engine's systemd unit or stop it.
+
+### `POST /api/agents/<agent_id>/engine-groups/<group>/switch`
+
+Body `{"target_engine":"<engine_id>"}`. Returns `200` JSON with an
+agent-owned job. A group may have only one running switch (`409` otherwise).
+Phases: `created`, `draining`, `stopping_old`, `waiting_vram`,
+`starting_new`, `waiting_ready`, `rolling_back`, `committed`, `failed`,
+`rolled_back`, `rollback_failed`, `drain_timeout`, `interrupted`.
+
+### `GET /api/agents/<agent_id>/engine-groups/<group>/switches/<job_id>`
+
+Returns `{ok, job}` with `status`, `phase`, `from_engine`, `target_engine`,
+`error`, `rollback_error` and `events`. The job group must match the URL.
+
+The local front is independent of the manager and exposes no public control
+API. Its private Unix socket is for the agent only. See
+[Basalt and mutually exclusive engines on one host](BASALT_ENGINE_GROUPS.md)
+for host units, local root registration, migration and rollback.

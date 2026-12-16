@@ -137,17 +137,18 @@ def test_models_merge_across_all_providers(monkeypatch):
     monkeypatch.setattr(gateway, "_candidates", lambda m, a, p="llama", **kw: [agents[p]])
     payloads = {"h-llama": {"data": [{"id": "l1"}]},
                 "h-lms": {"data": [{"id": "s1"}]},
-                "h-vllm": {"data": [{"id": "v1"}]}}
+                "h-vllm": {"data": [{"id": "v1"}]},
+                "h-basalt": {"data": [{"id": "b1"}]}}
 
     def fake_request(method, agent, path, **kw):
         return FakeResp(200, payloads[agent["hostname"]]), [], None
 
     monkeypatch.setattr(gateway.agent_registry, "agent_request", fake_request)
-    assert set(gateway._GATEWAY_PROVIDERS) == {"llama", "lms", "vllm"}
+    assert set(gateway._GATEWAY_PROVIDERS) == {"llama", "lms", "vllm", "basalt"}
     r = _client().get("/api/gateway/v1/models")
     data = r.get_json()["data"]
-    assert {m["id"] for m in data} == {"l1", "s1", "v1"}
-    assert {m["provider"] for m in data} == {"llama", "lms", "vllm"}
+    assert {m["id"] for m in data} == {"l1", "s1", "v1", "b1"}
+    assert {m["provider"] for m in data} == {"llama", "lms", "vllm", "basalt"}
 
 
 def test_provider_scoped_models_route_stays_scoped(monkeypatch):

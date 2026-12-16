@@ -566,6 +566,9 @@ _compute_required_install_files() {
     "$SRC_DIR/_bench_replay.py"
     "$SRC_DIR/agent_context.py"
     "$SRC_DIR/stream_pool.py"
+    "$SRC_DIR/engine_groups.py"
+    "$SRC_DIR/engine_front.py"
+    "$SRC_DIR/engine_registry.py"
     "$SRC_DIR/frozen_self_update.py"
     "$SRC_DIR/unified_config_reader.py"
     "$SRC_DIR/agent_config.yaml.example"
@@ -585,6 +588,7 @@ _compute_required_install_files() {
     "$SRC_DIR/providers/llama_sse.py"
     "$SRC_DIR/providers/terminal.py"
     "$SRC_DIR/providers/vllm.py"
+    "$SRC_DIR/providers/basalt.py"
     "$SRC_DIR/bench/speed_bench.py"
     "$SRC_DIR/bench/requirements-bench.txt"
     "$TMPL_DIR/detect_llama.py"
@@ -596,6 +600,7 @@ _compute_required_install_files() {
       _required_install_files+=("$TMPL_DIR/llm-systems-agent.sudoers.tmpl")
       _required_install_files+=("$TMPL_DIR/llm-svcconfig-apply.sh.tmpl")
       _required_install_files+=("$TMPL_DIR/vllm.service.tmpl")
+      _required_install_files+=("$TMPL_DIR/llm-engine-front@.service.tmpl")
       ;;
     Darwin)
       _required_install_files+=("$TMPL_DIR/com.llm-systems-agent.plist.tmpl")
@@ -1595,15 +1600,18 @@ if $DO_UPDATE; then
   $SUDO mkdir -p "$INSTALL_DIR/install"
   $SUDO cp "$TMPL_DIR/detect_llama.py" "$INSTALL_DIR/install/detect_llama.py"
   $SUDO cp "$TMPL_DIR/detect_lms.py" "$INSTALL_DIR/install/detect_lms.py"
+  $SUDO cp "$TMPL_DIR/llm-engine-front@.service.tmpl" "$INSTALL_DIR/install/llm-engine-front@.service.tmpl"
   $SUDO chmod 0755 "$INSTALL_DIR/install"
   $SUDO chmod 0644 "$INSTALL_DIR/install/detect_llama.py"
   $SUDO chmod 0644 "$INSTALL_DIR/install/detect_lms.py"
+  $SUDO chmod 0644 "$INSTALL_DIR/install/llm-engine-front@.service.tmpl"
   $SUDO chown -R "$USER_ARG:$USER_GROUP" "$INSTALL_DIR/install"
   # Same stage-then-rename swap for the top-level .py files.
   for _f in llm-systems-agent.py buffered_metric_client.py _utils.py \
             _best_effort.py _bench_replay.py agent_context.py \
             stream_pool.py frozen_self_update.py unified_config_reader.py \
-            telemetry_report.py; do
+            telemetry_report.py engine_groups.py engine_front.py \
+            engine_registry.py; do
     $SUDO cp "$SRC_DIR/$_f" "$INSTALL_DIR/$_f.new"
     $SUDO chown "$USER_ARG:$USER_GROUP" "$INSTALL_DIR/$_f.new"
     $SUDO mv "$INSTALL_DIR/$_f.new" "$INSTALL_DIR/$_f"
@@ -4371,9 +4379,11 @@ done
 $SUDO mkdir -p "$INSTALL_DIR/install"
 $SUDO cp "$TMPL_DIR/detect_llama.py" "$INSTALL_DIR/install/detect_llama.py"
 $SUDO cp "$TMPL_DIR/detect_lms.py" "$INSTALL_DIR/install/detect_lms.py"
+$SUDO cp "$TMPL_DIR/llm-engine-front@.service.tmpl" "$INSTALL_DIR/install/llm-engine-front@.service.tmpl"
 $SUDO chmod 0755 "$INSTALL_DIR/install"
 $SUDO chmod 0644 "$INSTALL_DIR/install/detect_llama.py"
 $SUDO chmod 0644 "$INSTALL_DIR/install/detect_lms.py"
+$SUDO chmod 0644 "$INSTALL_DIR/install/llm-engine-front@.service.tmpl"
 $SUDO chown -R "$USER_ARG:$USER_GROUP" "$INSTALL_DIR/install"
 $SUDO cp "$SRC_DIR/llm-systems-agent.py"      "$INSTALL_DIR/"
 $SUDO cp "$SRC_DIR/buffered_metric_client.py" "$INSTALL_DIR/"
@@ -4385,6 +4395,9 @@ $SUDO cp "$SRC_DIR/stream_pool.py"            "$INSTALL_DIR/"
 $SUDO cp "$SRC_DIR/frozen_self_update.py"     "$INSTALL_DIR/"
 $SUDO cp "$SRC_DIR/unified_config_reader.py"  "$INSTALL_DIR/"
 $SUDO cp "$SRC_DIR/telemetry_report.py"        "$INSTALL_DIR/"
+$SUDO cp "$SRC_DIR/engine_groups.py"           "$INSTALL_DIR/"
+$SUDO cp "$SRC_DIR/engine_front.py"            "$INSTALL_DIR/"
+$SUDO cp "$SRC_DIR/engine_registry.py"         "$INSTALL_DIR/"
 $SUDO chown "$USER_ARG:$USER_GROUP" \
   "$INSTALL_DIR/llm-systems-agent.py" \
   "$INSTALL_DIR/buffered_metric_client.py" \
@@ -4395,7 +4408,10 @@ $SUDO chown "$USER_ARG:$USER_GROUP" \
   "$INSTALL_DIR/frozen_self_update.py" \
   "$INSTALL_DIR/agent_context.py" \
   "$INSTALL_DIR/unified_config_reader.py" \
-  "$INSTALL_DIR/telemetry_report.py"
+  "$INSTALL_DIR/telemetry_report.py" \
+  "$INSTALL_DIR/engine_groups.py" \
+  "$INSTALL_DIR/engine_front.py" \
+  "$INSTALL_DIR/engine_registry.py"
 _ok "agent code installed to $INSTALL_DIR"
 
 # Optional CUDA-gated vLLM install — flips ENABLE_VLLM on success, so it must

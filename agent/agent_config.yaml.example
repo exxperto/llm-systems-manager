@@ -87,6 +87,18 @@ VLLM_ENABLED: false
 # VLLM_BENCH_BIN: ""          # vllm CLI for `vllm bench serve`; blank = auto
 #   (unit ExecStart binary if named vllm, else PATH lookup)
 
+# -- Basalt (already installed; LSM manages its systemd unit) -----------------
+BASALT_ENABLED: false
+# BASALT_API_URL:       "http://127.0.0.1:8080"
+# BASALT_SYSTEMD_UNIT:  "basalt.service"
+# BASALT_API_KEY_FILE:  ""  # optional file containing Bearer token; never returned by API
+
+# -- Multiple engines on one host -------------------------------------------
+# Root-owned registry written by `llm-systems-agent.py engine register`.
+# ENGINE_REGISTRY_FILE: "/etc/llm-systems-agent/engines.json"
+# ENGINE_STATE_DIR: ""       # default: <agent dir>/state/engines
+# ENGINE_GROUPS_FILE: ""     # default: <ENGINE_STATE_DIR>/groups.json
+
 # -- Performance controller ---------------------
 # Requires a Linux host with the performance/powersave units + sudoers entry.
 # The power arbiter applies:  performance while any model on this host is

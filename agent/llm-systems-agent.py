@@ -57,6 +57,7 @@ from collectors._shared import AbsenceLatch, collect_enabled  # type: ignore
 from providers.lms import lms_auto_enable_tick, lms_redetect_tick, lms_sample_block, lms_settings_block  # type: ignore
 from providers.llama import collect_llama_for_metrics, llama_api_port, llama_auto_enable_tick, llama_get_state, llama_mode_block  # type: ignore
 from providers.vllm import collect_vllm_for_metrics  # type: ignore
+from providers.basalt import collect_basalt_for_metrics  # type: ignore
 from providers import residency, power_arbiter, power_readback, run_conditions, llama_inventory  # type: ignore
 from agent_context import AgentContext  # type: ignore
 try:
@@ -274,7 +275,7 @@ def _probe_and_autoconfigure(cfg: "AgentConfig") -> None:
     """
     print("── Auto-detect (role=auto) ─────────────────────────────────────────────")
 
-    found = {"llama": False, "lms": False, "vllm": False, "openclaw": False}
+    found = {"llama": False, "lms": False, "vllm": False, "basalt": False, "openclaw": False}
 
     cfg._auto_role = True
     llama_http_ok, llama_http_msg = _probe_http(f"{cfg.LLAMA_API_URL}/v1/models")
@@ -324,6 +325,29 @@ def _probe_and_autoconfigure(cfg: "AgentConfig") -> None:
     else:
         print("  ✗ vLLM not detected")
         print(f"      tried unit={cfg.VLLM_SYSTEMD_UNIT}")
+
+    # Basalt is identified by its unit plus an HTTP marker; a bare port is ambiguous.
+    basalt_unit_ok, basalt_unit_state = _probe_systemd_unit(cfg.BASALT_SYSTEMD_UNIT)
+    basalt_http_ok, basalt_http_msg = _probe_http(f"{cfg.BASALT_API_URL}/health")
+    basalt_marker = False
+    if basalt_http_ok:
+        try:
+            _h = requests.get(f"{cfg.BASALT_API_URL.rstrip('/')}/metrics", timeout=2, stream=True)
+            basalt_marker = _h.ok and "basalt_" in _h.text[:20000]
+            _h.close()
+        except Exception:
+            basalt_marker = False
+    if basalt_unit_ok and (basalt_http_ok or basalt_marker):
+        found["basalt"] = True
+        cfg.BASALT_ENABLED = True
+        print("  ✓ Basalt detected")
+        print(f"      unit  {cfg.BASALT_SYSTEMD_UNIT:<32} present — {basalt_unit_state}")
+        print(f"      API   {cfg.BASALT_API_URL:<32} {('reachable — ' + basalt_http_msg) if basalt_http_ok else 'unreachable'}")
+    elif basalt_unit_ok:
+        print("  ⓘ Basalt unit exists, but its HTTP API was not confirmed — set BASALT_ENABLED: true to manage it explicitly")
+    else:
+        print("  ✗ Basalt not detected")
+        print(f"      tried unit={cfg.BASALT_SYSTEMD_UNIT}")
 
     # Resolve the run-as user's home via getpwnam — /home vs /Users vs LDAP.
     user_home = ""
@@ -383,7 +407,7 @@ def _probe_and_autoconfigure(cfg: "AgentConfig") -> None:
         else:
             print(f"  ⓘ perf controller prereqs missing (units '{cfg.PERF_TARGET_AWAKE}'={perf_state}, '{cfg.PERF_TARGET_SLEEP}'={sleep_state})")
 
-    providers = [p for p in ("llama", "lms", "vllm") if found.get(p)]
+    providers = [p for p in ("llama", "lms", "vllm", "basalt") if found.get(p)]
     if len(providers) > 1:
         cfg.AGENT_ROLE = "mixed"
     elif providers:
@@ -466,6 +490,17 @@ class AgentConfig:
     VLLM_SYSTEMD_UNIT: str = "vllm.service"
     VLLM_LORA_ENABLED: bool = False
     VLLM_BENCH_BIN: str = ""              # optional override for vllm bench serve
+
+    BASALT_ENABLED: bool = False
+    BASALT_API_URL: str = "http://127.0.0.1:8080"
+    BASALT_SYSTEMD_UNIT: str = "basalt.service"
+    # File holding an Authorization value (optionally "Bearer <token>"). Never returned by /config.
+    BASALT_API_KEY_FILE: str = ""
+
+    # Optional root-owned registry and agent-owned group config for multi-engine switching.
+    ENGINE_REGISTRY_FILE: str = "/etc/llm-systems-agent/engines.json"
+    ENGINE_GROUPS_FILE: str = ""
+    ENGINE_STATE_DIR: str = ""
 
     PERF_CONTROLLER_ENABLED: bool = False
     PERF_TARGET_AWAKE: str = "performance"
@@ -1636,6 +1671,7 @@ def _capabilities() -> dict[str, bool]:
         "lms": CONFIG.LMS_ENABLED,
         "llama": CONFIG.LLAMA_ENABLED,
         "vllm": CONFIG.VLLM_ENABLED,
+        "basalt": bool(getattr(CONFIG, "BASALT_ENABLED", False)),
         "openclaw": CONFIG.OPENCLAW_ENABLED,
         "image_gen": CONFIG.IMGGEN_ENABLED,
         "perf_controller": CONFIG.PERF_CONTROLLER_ENABLED,
@@ -2899,7 +2935,7 @@ def _host_push_provider() -> "str | None":
     """'llama' for llama-capable agents, 'system' when no provider push carries the system block, else None."""
     if CONFIG.LLAMA_ENABLED:
         return "llama"
-    if CONFIG.LMS_ENABLED or CONFIG.VLLM_ENABLED:
+    if CONFIG.LMS_ENABLED or CONFIG.VLLM_ENABLED or bool(getattr(CONFIG, "BASALT_ENABLED", False)):
         return None
     return "system"
 
@@ -2978,6 +3014,36 @@ def _push_vllm_payload(sample: dict[str, Any]) -> None:
             logger.debug("vllm provider-state push HTTP %s", r.status_code)
     except Exception as e:
         logger.debug("vllm provider-state push failed: %s", e)
+
+
+def _push_provider_payload(provider: str, sample: dict[str, Any]) -> None:
+    """POST one engine block and the shared host/GPU sample to the manager STORE."""
+    key = str(provider)
+    if not getattr(CONFIG, f"{key.upper()}_ENABLED", False):
+        return
+    block = sample.get(key)
+    if not isinstance(block, dict) or not block:
+        return
+    body = {
+        "ts": sample.get("ts"),
+        "host": sample.get("host"),
+        "gpu": (sample.get("system") or {}).get("gpu") or {},
+        "system": sample.get("system"),
+        key: block,
+    }
+    if sample.get("mac_power"):
+        body["mac_power"] = sample["mac_power"]
+    try:
+        tok = _token_provider()
+        headers = {"Authorization": f"Bearer {tok}"} if tok else {}
+        r = _post_session.post(
+            f"{CONFIG.MANAGER_URL.rstrip('/')}/api/remote/provider-state",
+            json={"provider": key, "sample": body}, headers=headers, timeout=3,
+        )
+        if not r.ok:
+            logger.debug("%s provider-state push HTTP %s", key, r.status_code)
+    except Exception as e:
+        logger.debug("%s provider-state push failed: %s", key, e)
 
 
 _log_watch_state: dict[str, dict[str, Any]] = {}
@@ -3191,6 +3257,8 @@ def _reconcile_residency(sample: dict[str, Any]) -> dict[str, Any]:
         m, s = providers.llama.residency_inputs(); models += m; servers["llama"] = s
     if CONFIG.VLLM_ENABLED:
         m, s = providers.vllm.residency_inputs(); models += m; servers["vllm"] = s
+    if bool(getattr(CONFIG, "BASALT_ENABLED", False)):
+        m, s = providers.basalt.residency_inputs(); models += m; servers["basalt"] = s
     if CONFIG.LMS_ENABLED:
         m, s = providers.lms.residency_inputs(); models += m; servers["lms"] = s
     res = residency.reconcile(prev, models=models, servers=servers, ts=time.time(),
@@ -3207,7 +3275,7 @@ def _reconcile_residency(sample: dict[str, Any]) -> dict[str, Any]:
     arb.on_aggregate(res["aggregate"])
     arb.set_policy(residency.desired_profile(res, int(CONFIG.POWER_UNKNOWN_TICKS)))
     power = arb.snapshot()
-    for prov in ("llama", "vllm", "lms"):
+    for prov in ("llama", "vllm", "basalt", "lms"):
         if isinstance(sample.get(prov), dict):
             sample[prov]["residency"] = residency.provider_subset(res, prov)
             sample[prov]["power"] = power
@@ -3238,6 +3306,10 @@ def _probe_and_reconcile() -> dict[str, Any]:
         v = collect_vllm_for_metrics()
         if v:
             sample["vllm"] = v
+    if bool(getattr(CONFIG, "BASALT_ENABLED", False)):
+        b = collect_basalt_for_metrics()
+        if b:
+            sample["basalt"] = b
     return _reconcile_residency(sample)
 
 
@@ -3270,6 +3342,7 @@ def _collector_tick() -> None:
     _push_dashboard_payload(sample)
     _push_host_payload(sample)
     _push_vllm_payload(sample)
+    _push_provider_payload("basalt", sample)
 
     now = time.time()
     if now - _log_hb["last"] >= 60:
@@ -3330,6 +3403,12 @@ async def _lifespan(_app: "FastAPI") -> AsyncIterator[None]:
     except Exception as e:
         logger.warning("worker-pool tuning skipped: %s", e)
     providers.llama.start_background()
+    try:
+        providers.engine_groups.initialize_front_configs()
+        threading.Thread(target=providers.engine_groups.restore_on_start,
+                         name="engine-restore", daemon=True).start()
+    except Exception as e:  # noqa: BLE001 — absent registry/groups is a normal single-engine host
+        logger.debug("engine group startup skipped: %s", e)
     try:
         providers.lms.lms_startup_detect()
     except Exception as e:  # noqa: BLE001 — detection is advisory
@@ -4111,7 +4190,9 @@ def agent_self_update(authorization: Optional[str] = Header(default=None)) -> St
         _claim_self_update()
         return _frozen_self_update_response(asset)
 
-    if not CONFIG.LLAMA_ENABLED and not CONFIG.LMS_ENABLED and not CONFIG.VLLM_ENABLED and CONFIG.AGENT_ROLE == "system_only":
+    if (not CONFIG.LLAMA_ENABLED and not CONFIG.LMS_ENABLED and not CONFIG.VLLM_ENABLED
+            and not bool(getattr(CONFIG, "BASALT_ENABLED", False))
+            and CONFIG.AGENT_ROLE == "system_only"):
         logger.info("self-update requested on system-only agent")
 
     repo_dir = CONFIG.AGENT_REPO_DIR
@@ -4908,4 +4989,10 @@ if __name__ == "__main__":
                   "or set HF_CLI_PATH in agent_config.yaml", file=sys.stderr)
             raise SystemExit(1)
         raise SystemExit(_hf_main())
+    # Runs the stable local engine front from the same packaged executable:
+    # `llm-systems-agent --engine-front --config /path/front-main.json`.
+    if len(sys.argv) > 1 and sys.argv[1] == "--engine-front":
+        sys.argv = [sys.argv[0]] + sys.argv[2:]
+        import engine_front  # type: ignore
+        raise SystemExit(engine_front.main())
     main()

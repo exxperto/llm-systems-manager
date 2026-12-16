@@ -1,8 +1,10 @@
 """Provider modules — configure_all(ctx) + register_all_routes(app) wire every one."""
 
-from . import lms, llama, lms_tools, terminal, vllm, vllm_tools
+import engine_groups  # top-level sibling, configured with the other modules
 
-_MODULES = (lms, llama, lms_tools, terminal, vllm, vllm_tools)
+from . import basalt, lms, llama, lms_tools, terminal, vllm, vllm_tools
+
+_MODULES = (lms, llama, lms_tools, terminal, vllm, vllm_tools, basalt, engine_groups)
 
 
 def configure_all(ctx) -> None:

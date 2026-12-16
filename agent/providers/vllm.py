@@ -61,6 +61,18 @@ def _vllm_check_enabled() -> None:
         raise HTTPException(status_code=503, detail="vllm not enabled on this agent")
 
 
+def _vllm_group_guard(action: str) -> None:
+    try:
+        from .. import engine_groups  # type: ignore
+        grouped = engine_groups.provider_is_grouped("vllm")
+    except Exception:
+        grouped = False
+    if grouped and action in ("start", "stop", "restart"):
+        raise HTTPException(
+            status_code=409,
+            detail="vllm is managed by an engine group; use /engines/groups/<id>/switch")
+
+
 # ── Metrics collector (called from _build_metric_sample in main) ───────
 
 # Last scrape's token counters ({mono, gen, prompt}); empty = no previous sample.
@@ -209,6 +221,7 @@ def reconcile_now() -> None:
 
 def vllm_server_start_endpoint(authorization: Optional[str] = Header(default=None)) -> dict[str, Any]:
     _require_ctx().check_bearer(authorization); _vllm_check_enabled()
+    _vllm_group_guard("start")
     out = _vllm_systemctl("start")
     reconcile_now()
     return out
@@ -216,6 +229,7 @@ def vllm_server_start_endpoint(authorization: Optional[str] = Header(default=Non
 
 def vllm_server_stop_endpoint(authorization: Optional[str] = Header(default=None)) -> dict[str, Any]:
     _require_ctx().check_bearer(authorization); _vllm_check_enabled()
+    _vllm_group_guard("stop")
     out = _vllm_systemctl("stop")
     reconcile_now()
     return out
@@ -223,6 +237,7 @@ def vllm_server_stop_endpoint(authorization: Optional[str] = Header(default=None
 
 def vllm_server_restart_endpoint(authorization: Optional[str] = Header(default=None)) -> dict[str, Any]:
     _require_ctx().check_bearer(authorization); _vllm_check_enabled()
+    _vllm_group_guard("restart")
     out = _vllm_systemctl("restart", timeout=60)
     reconcile_now()
     return out

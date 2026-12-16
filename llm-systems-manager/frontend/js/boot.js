@@ -40,7 +40,7 @@ const _subTabState = { dashboard: 'all', llm: 'llamacpp', admin: 'agents', tools
 
 const _SUB_TAB_MAP = {
   dashboard: { tabId: 'dashboardTab', prefix: 'dash',  subs: ['all','llamacpp','lmstudio','vllm','host','energy','openclaw','manager','forecast'] },
-  llm:       { tabId: 'llmTab',       prefix: 'llm',   subs: ['llamacpp','lmstudio','vllm','tools'] },
+  llm:       { tabId: 'llmTab',       prefix: 'llm',   subs: ['llamacpp','lmstudio','vllm','engines','tools'] },
   admin:     { tabId: 'adminTab',     prefix: 'admin', subs: ['access','agents','audit','backup','jobs','routing','settings'] },
   tools:     { tabId: 'toolsTab',     prefix: 'tools', subs: ['openclaw','llmchat','imggen'] },
 };
@@ -102,6 +102,7 @@ function switchSubTab(parent, sub) {
     fetchVllmMetrics();
     if (typeof _vllmLogOpen !== 'undefined' && _vllmLogOpen) startVllmLogRefresh();
   }
+  if (sub === 'engines' && typeof enginesEnter === 'function') enginesEnter();
   if (parent === 'dashboard' && sub === 'openclaw') {
     fetchOpenclawAnalytics();
   }

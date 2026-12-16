@@ -10,7 +10,7 @@ from PyInstaller.utils.hooks import collect_submodules
 
 hiddenimports = [
     "influxdb_client", "influxdb_client.client.write_api",
-    "uvloop", "httptools", "websockets", "telemetry_report",
+    "uvloop", "httptools", "websockets", "telemetry_report", "engine_front",
 ] + collect_submodules("huggingface_hub")
 
 a = Analysis(
