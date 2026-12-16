@@ -91,7 +91,7 @@
       <div class="llm-toolbar" style="flex-wrap:wrap;gap:8px;">
         <input id="engNewId" type="text" value="main" placeholder="group id" aria-label="Group id" style="width:110px;padding:6px 8px;background:var(--bg-elev);color:var(--fg);border:1px solid var(--border);border-radius:4px;">
         <input id="engNewListen" type="text" value="0.0.0.0:8000" placeholder="listen host:port" aria-label="Public listen address" style="width:160px;padding:6px 8px;background:var(--bg-elev);color:var(--fg);border:1px solid var(--border);border-radius:4px;">
-        <input id="engNewModels" type="text" value="swift-qwen4" placeholder="public model ids, comma-separated" aria-label="Public model ids" style="min-width:220px;padding:6px 8px;background:var(--bg-elev);color:var(--fg);border:1px solid var(--border);border-radius:4px;">
+        <input id="engNewModels" type="text" value="swift-qwen4" placeholder="stable API aliases, comma-separated" aria-label="Stable API aliases" style="min-width:220px;padding:6px 8px;background:var(--bg-elev);color:var(--fg);border:1px solid var(--border);border-radius:4px;">
         <input id="engNewGpu" type="number" value="0" min="0" placeholder="GPU" aria-label="GPU index" style="width:80px;padding:6px 8px;background:var(--bg-elev);color:var(--fg);border:1px solid var(--border);border-radius:4px;">
         <button class="mcbtn mcbtn-primary mcbtn-sm" onclick="enginesCreateGroup()">Create group</button>
       </div>`;
@@ -152,7 +152,7 @@
             <span class="sub">GPU ${g.gpu == null ? 'any' : esc(g.gpu)} · drain ${esc(g.drain_timeout_s)}s</span>
             <span class="sub" style="margin-left:auto;">active: <b>${esc(active ? engineLabel(byId[active]) : 'none')}</b> · inflight ${esc(f.inflight == null ? '?' : f.inflight)}</span>
           </div>
-          <div class="sub" style="margin-top:8px;">Client URL and model id do not change at a switch. A switch drains existing requests, stops the old engine, checks freed VRAM, starts and warms the new one, and rolls back on failure.</div>
+          <div class="sub" style="margin-top:8px;">The client URL and stable alias stay the same; <code>/v1/models</code> reports the active engine's real model list. A switch drains existing requests, stops the old engine, checks freed VRAM, starts and warms the new one, and rolls back on failure.</div>
           ${f.last_error ? `<div class="sub" style="color:var(--crit);margin-top:6px;">Front error: ${esc(f.last_error)}</div>` : ''}
           <div class="model-cards mc-grid" style="margin-top:10px;">
             ${members.length ? members.map(m => {
@@ -204,7 +204,7 @@
     const listen = ($('engNewListen') || {}).value.trim();
     const models = (($('engNewModels') || {}).value || '').split(',').map(x => x.trim()).filter(Boolean);
     const gpuRaw = (($('engNewGpu') || {}).value || '').trim();
-    if (!id || !listen || !models.length) { setStatus('group id, listen address and model ids are required', true); return; }
+    if (!id || !listen || !models.length) { setStatus('group id, listen address and stable API aliases are required', true); return; }
     try {
       await api(`/api/agents/${encodeURIComponent(S.hostId)}/engine-groups/${encodeURIComponent(id)}`,
         jsonOptions('PUT', { public_listen: listen, public_models: models, gpu: gpuRaw === '' ? null : Number(gpuRaw) }));
@@ -247,7 +247,7 @@
       ? await _themedConfirm({
           title: same ? 'Restart the active engine?' : 'Switch the active engine?',
           bodyHtml: `Requests already running are allowed to finish; new requests receive 503 until the engine is ready. ` +
-            `On one GPU this includes stopping the current engine and loading ${esc(engineLabel(byId[target]))}; clients keep the same URL and model id.`,
+            `On one GPU this includes stopping the current engine and loading ${esc(engineLabel(byId[target]))}; clients keep the same URL and stable alias, while /v1/models will show the real model list of the new engine.`,
           confirmLabel: same ? 'Restart' : 'Switch', cancelLabel: 'Cancel',
         })
       : window.confirm((same ? 'Restart' : 'Switch') + ' the active engine? Existing requests drain; new requests get 503 while the engine is switched.');

@@ -51,6 +51,8 @@ body.runtime-multi-engine #overallTab [data-card="srv-vllm"],
 body.runtime-multi-engine #ov-srv-none { display: none !important; }
 /* Hosts in Overall is a provider-status list; the active-engine card replaces it in multi-engine mode. */
 body.runtime-multi-engine #overallTab [data-card="hosts"] { display: none !important; }
+/* The token history chart is provider-labelled. In engine mode the active-engine card carries the live rate. */
+body.runtime-multi-engine #overallTab [data-row="throughput"] { display: none !important; }
 
 .engine-hero {
   display: grid;
