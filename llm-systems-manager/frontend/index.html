@@ -143,10 +143,6 @@ Backend API endpoints consumed:
     </script>
     <h1 id="pageTitle">Overall</h1>
     <div class="mc-pills">
-      <div class="mode-switch" id="runtimeModeSwitch" role="group" aria-label="Operating mode">
-        <button type="button" data-runtime-mode="multi_host" aria-pressed="false" title="Original multi-host view: providers across multiple machines">Multi-host</button>
-        <button type="button" data-runtime-mode="multi_engine" aria-pressed="false" title="Switchable engine groups on one host behind one stable endpoint">Multi-engine</button>
-      </div>
       <div id="serverStateBanner" class="state-banner state-unknown" style="padding:2px;border-bottom:none;">
         <div class="state-pill"><span id="serverStateIcon">●</span> <span id="serverStateText">LLCPP · checking...</span></div>
       </div>
@@ -2339,6 +2335,14 @@ Measurements are the newest Benchmark · Live run per host. A run older than the
     </div>
     <div class="sd-b">
       <section class="sd-sec" id="sdAccount" hidden></section>
+      <section class="sd-sec" id="sdMode" data-admin-only>
+        <div class="sd-sh"><h3>Operating mode</h3><span class="meta" id="sdModeMeta">—</span></div>
+        <div class="mode-switch sd-mode-switch" id="runtimeModeSwitch" role="group" aria-label="Operating mode">
+          <button type="button" data-runtime-mode="multi_host" aria-pressed="false">Multi-host</button>
+          <button type="button" data-runtime-mode="multi_engine" aria-pressed="false">Multi-engine</button>
+        </div>
+        <div class="help">A one-time, installation-wide choice. <b>Multi-host</b> is the original view of providers across machines. <b>Multi-engine</b> focuses on switchable engine groups on one host and their stable endpoint. Changing it does not start or stop an engine.</div>
+      </section>
       <section class="sd-sec" id="sdNoCards" hidden><div class="notice">Card and layout options appear on the Overall and Dashboards pages. This page has no cards.</div></section>
       <section class="sd-sec" id="sdCards"></section>
       <section class="sd-sec" id="sdLayout"></section>

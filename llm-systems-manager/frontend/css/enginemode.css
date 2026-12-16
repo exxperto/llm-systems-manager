@@ -30,6 +30,15 @@
 }
 .mode-switch button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .mode-switch button:disabled { opacity: .45; cursor: not-allowed; }
+/* The mode is an installation principle, not a daily toolbar control: it lives in Settings. */
+#sdMode .mode-switch {
+  display: flex;
+  width: 100%;
+  margin: 10px 0 8px;
+  padding: 3px;
+  border-radius: 9px;
+}
+#sdMode .mode-switch button { flex: 1 1 0; padding: 9px 10px; font-size: 12px; }
 
 /* The active engine pill is the multi-engine counterpart of provider pills. */
 #engineStateBanner { display: none; }

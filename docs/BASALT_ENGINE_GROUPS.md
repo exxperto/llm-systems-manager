@@ -271,8 +271,10 @@ byte-for-byte.
 
 ## Operating modes: Multi-host vs Multi-engine
 
-The header has an operating-mode switch. It changes the presentation of the
-same data; it never stops or starts an engine.
+The operating-mode switch lives in **Settings** (the gear icon at the top
+right), under **Operating mode**. It is an installation-wide, one-time
+principle choice rather than a toolbar control. It changes the presentation
+of the same data; it never stops or starts an engine.
 
 - **Multi-host** is the original LSM fleet view: provider pills, provider
   filters on Overall, provider Dashboards and provider LLM Control tabs. If a

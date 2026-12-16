@@ -19,6 +19,8 @@
     document.querySelectorAll('#runtimeModeSwitch [data-runtime-mode]').forEach(btn => {
       btn.setAttribute('aria-pressed', btn.dataset.runtimeMode === M.mode ? 'true' : 'false');
     });
+    const meta = $('sdModeMeta');
+    if (meta) meta.textContent = isMultiEngine() ? 'multi-engine' : 'multi-host';
   }
 
   function applyVisibility() {

@@ -59,6 +59,15 @@ const body = `
   <div id="ov-b-engine"></div>`;
 
 describe('engine operating mode', () => {
+  test('mode switch lives in Settings, not in the top toolbar', () => {
+    const html = srcFile('index.html');
+    const header = html.slice(html.indexOf('<header'), html.indexOf('</header>'));
+    expect(header).not.toContain('runtimeModeSwitch');
+    const modeSection = html.slice(html.indexOf('id="sdMode"'), html.indexOf('id="sdNoCards"'));
+    expect(modeSection).toContain('id="runtimeModeSwitch"');
+    expect(modeSection).toContain('Operating mode');
+  });
+
   test('multi-engine overview focuses the active engine and its real model', async () => {
     const win = runHarness({
       sources: [stubSource(), srcFile('js/enginemode.js')],
