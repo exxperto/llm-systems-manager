@@ -78,6 +78,9 @@ function switchSubTab(parent, sub) {
   // Conversely, when returning to llama.cpp, restart the model-card poll and
   // the log stream (if its panel was open) — matches the top-level tab switch.
   if (parent === 'llm' && sub === 'llamacpp') {
+    if (typeof refreshLLMTab === 'function') refreshLLMTab();
+    if (typeof loadHFTrending === 'function') loadHFTrending();
+    if (typeof _initLLMSections === 'function') _initLLMSections();
     if (_logPanelOpen) startLogStream();
     startPerfRefresh();
   }

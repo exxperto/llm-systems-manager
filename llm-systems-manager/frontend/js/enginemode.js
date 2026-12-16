@@ -253,7 +253,7 @@
         showToast('Operating mode',
           M.mode === 'multi_engine'
             ? 'Multi-engine: active engine and its real model list are now in focus.'
-            : 'Multi-host: original fleet view restored.',
+            : 'Multi-host: original multi-host view restored.',
           'info');
       }
       await refresh();

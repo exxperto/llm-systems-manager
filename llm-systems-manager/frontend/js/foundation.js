@@ -1679,12 +1679,19 @@ function switchTab(tab) {
   }
   if (tab === 'llm')        {
     document.getElementById('llmTab').style.display = '';
-    refreshLLMTab();
-    loadHFTrending();
-    startPerfRefresh();
-    _initLLMSections();
-    // Always restart the log stream on every visit (it's stopped on leave)
-    if (_logPanelOpen) startLogStream();
+    const _llmSub = (typeof _subTabState !== 'undefined' && _subTabState.llm) || 'llamacpp';
+    if (_llmSub === 'llamacpp') {
+      refreshLLMTab();
+      loadHFTrending();
+      startPerfRefresh();
+      _initLLMSections();
+      // Always restart the log stream on every visit (it's stopped on leave)
+      if (_logPanelOpen) startLogStream();
+    } else if (typeof switchSubTab === 'function') {
+      // Provider tabs poll their own source; opening Engines must not hit the
+      // llama.cpp control API of an unrelated host.
+      switchSubTab('llm', _llmSub);
+    }
   }
   if (tab === 'tools')      {
     document.getElementById('toolsTab').style.display = '';
