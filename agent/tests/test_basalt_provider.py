@@ -51,6 +51,33 @@ def test_counter_rates_fallback_and_reset():
     assert out["kv_cache_usage_pct"] is None
 
 
+def test_json_metrics_totals_and_live_slots():
+    payload = {
+        "totals": {"requests": 12, "prompt": 1800},
+        "gaps": {"decode_tokens": 900},
+        "live": {"state": "running", "tok_s": 42.5, "prefill_tok_s_mean": 120.0,
+                 "slots": {"total": 4, "active": 2, "queue_depth": 1}},
+        "engine": {"preempted": 0, "batch_slots": 4},
+    }
+    out = basalt._derive_basalt_json_fields(payload, None, 10.0)
+    assert out["total_tokens_generated"] == 900
+    assert out["total_tokens_prompted"] == 1800
+    assert out["tokens_per_second"] == 42.5
+    assert out["prompt_tokens_per_second"] == 120.0
+    assert out["requests_running"] == 2
+    assert out["requests_waiting"] == 1
+    assert out["request_slots"] == 4
+    rate = basalt._derive_basalt_json_fields(
+        payload, {"mono": 0.0, "gen": 500, "prompt": 1000}, 10.0)
+    assert rate["tokens_per_second"] == 42.5
+    payload["live"].pop("tok_s")
+    payload["live"].pop("prefill_tok_s_mean")
+    rate = basalt._derive_basalt_json_fields(
+        payload, {"mono": 0.0, "gen": 500, "prompt": 1000}, 10.0)
+    assert rate["tokens_per_second"] == 40.0
+    assert rate["prompt_tokens_per_second"] == 80.0
+
+
 def test_model_status_shapes():
     rows = basalt._models_from_payload({"data": [
         {"id": "loaded-model", "status": "loaded"},

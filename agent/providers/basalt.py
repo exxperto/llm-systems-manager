@@ -169,6 +169,46 @@ def _derive_basalt_fields(fams: dict, prev: Optional[dict], now_mono: float) -> 
     }
 
 
+def _derive_basalt_json_fields(data: dict, prev: Optional[dict],
+                               now_mono: float) -> dict[str, Any]:
+    """Current Basalt /metrics is JSON (stats object), not Prometheus text."""
+    totals = data.get("totals") if isinstance(data.get("totals"), dict) else {}
+    gaps = data.get("gaps") if isinstance(data.get("gaps"), dict) else {}
+    live = data.get("live") if isinstance(data.get("live"), dict) else {}
+    slots = live.get("slots") if isinstance(live.get("slots"), dict) else {}
+    engine = data.get("engine") if isinstance(data.get("engine"), dict) else {}
+    gen = gaps.get("decode_tokens")
+    prompt = totals.get("prompt")
+    gen = int(gen) if isinstance(gen, (int, float)) and not isinstance(gen, bool) else None
+    prompt = int(prompt) if isinstance(prompt, (int, float)) and not isinstance(prompt, bool) else None
+    live_tps = live.get("tok_s")
+    live_pps = live.get("prefill_tok_s_mean")
+    tps = round(float(live_tps), 2) if isinstance(live_tps, (int, float)) else None
+    pps = round(float(live_pps), 2) if isinstance(live_pps, (int, float)) else None
+    if prev and tps is None and gen is not None and prev.get("gen") is not None:
+        dt = now_mono - float(prev.get("mono") or 0)
+        if dt > 0 and gen >= prev["gen"]:
+            tps = round((gen - prev["gen"]) / dt, 2)
+    if prev and pps is None and prompt is not None and prev.get("prompt") is not None:
+        dt = now_mono - float(prev.get("mono") or 0)
+        if dt > 0 and prompt >= prev["prompt"]:
+            pps = round((prompt - prev["prompt"]) / dt, 2)
+    active = slots.get("active", live.get("active"))
+    wait = slots.get("queue_depth", live.get("queued"))
+    slot_total = slots.get("total", engine.get("batch_slots"))
+    preempt = engine.get("preempted", engine.get("preemptions"))
+    return {
+        "requests_running": int(active) if isinstance(active, (int, float)) else None,
+        "requests_waiting": int(wait) if isinstance(wait, (int, float)) else None,
+        "request_slots": int(slot_total) if isinstance(slot_total, (int, float)) else None,
+        "requests_preempted": int(preempt) if isinstance(preempt, (int, float)) else None,
+        "tokens_per_second": tps,
+        "prompt_tokens_per_second": pps,
+        "total_tokens_generated": gen,
+        "total_tokens_prompted": prompt,
+    }
+
+
 def collect_basalt_for_metrics() -> dict[str, Any]:
     """Snapshot for a metric sample and provider-state push; {} when disabled."""
     ctx = _require_ctx()
@@ -212,12 +252,25 @@ def collect_basalt_for_metrics() -> dict[str, Any]:
             m = _get_session().get(
                 f"{_api_base()}/metrics", headers=_upstream_headers(), timeout=3)
             if m.ok:
-                fams = _parse_prom_families(m.text)
-                out.update(_derive_basalt_fields(fams, _rate_state, now_mono))
+                try:
+                    payload = m.json()
+                except ValueError:
+                    payload = None
+                if isinstance(payload, dict) and any(k in payload for k in ("totals", "live", "gaps")):
+                    out.update(_derive_basalt_json_fields(payload, _rate_state, now_mono))
+                    totals = payload.get("totals") or {}
+                    gaps = payload.get("gaps") or {}
+                    gen = gaps.get("decode_tokens")
+                    prompt = totals.get("prompt")
+                else:
+                    fams = _parse_prom_families(m.text)
+                    out.update(_derive_basalt_fields(fams, _rate_state, now_mono))
+                    gen = _fam_sum(fams, "basalt_generation_tokens_total")
+                    prompt = _fam_sum(fams, "basalt_prompt_tokens_total")
                 _rate_state.update(
                     mono=now_mono,
-                    gen=_fam_sum(fams, "basalt_generation_tokens_total"),
-                    prompt=_fam_sum(fams, "basalt_prompt_tokens_total"),
+                    gen=gen,
+                    prompt=prompt,
                 )
         except Exception as e:
             log.debug("basalt /metrics scrape failed: %s", e)
