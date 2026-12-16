@@ -3,7 +3,11 @@ from __future__ import annotations
 
 import pytest
 
-from engine_registry import read_registry, remove_engine, render_sudoers, write_registry
+import engine_registry
+from engine_registry import (
+    read_registry, register_web_record, remove_engine, render_sudoers,
+    validate_web_record, write_registry,
+)
 
 
 def test_records_and_narrow_sudoers(tmp_path):
@@ -38,6 +42,39 @@ def test_actual_models_and_model_map_roundtrip(tmp_path):
     row = read_registry(reg)[0]
     assert row["actual_models"] == ["Qwen4-35B-A3B-NVFP4"]
     assert row["model_map"] == {"Qwen4-35B-A3B-NVFP4": "swift-qwen4"}
+
+
+def _web_record():
+    return {
+        "id": "vllm-alt", "type": "vllm", "unit": "vllm-alt.service",
+        "url": "http://127.0.0.1:8011", "label": "vLLM alt",
+        "models": ["swift-qwen4"],
+        "actual_models": ["swift-qwen4-35b-a3b-w4a16"],
+        "model_map": {"swift-qwen4-35b-a3b-w4a16": "swift-qwen4"},
+        "gpu": 0,
+    }
+
+
+def test_web_registration_validates_mapping_and_forbids_auth_file(tmp_path, monkeypatch):
+    rec = _web_record()
+    assert validate_web_record(rec)["id"] == "vllm-alt"
+    bad = dict(rec, model_map={"unknown": "swift-qwen4"})
+    with pytest.raises(ValueError, match="model_map keys"):
+        validate_web_record(bad)
+    bad = dict(rec, model_map={"swift-qwen4-35b-a3b-w4a16": "not-an-alias"})
+    with pytest.raises(ValueError, match="model_map targets"):
+        validate_web_record(bad)
+    with pytest.raises(ValueError, match="model_map is required"):
+        validate_web_record(dict(rec, model_map={}))
+    with pytest.raises(ValueError, match="unsupported registration field"):
+        validate_web_record(dict(rec, auth_file="/etc/shadow"))
+
+    monkeypatch.setattr(engine_registry, "_check_unit", lambda unit: None)
+    reg, sudo = str(tmp_path / "engines.json"), str(tmp_path / "sudoers")
+    written = register_web_record(rec, registry_path=reg, sudoers_path=sudo)
+    assert written["actual_models"] == ["swift-qwen4-35b-a3b-w4a16"]
+    assert read_registry(reg)[0]["model_map"] == {"swift-qwen4-35b-a3b-w4a16": "swift-qwen4"}
+    assert "systemctl start vllm-alt.service" in open(sudo, encoding="utf-8").read()
 
 
 @pytest.mark.parametrize("patch", [

@@ -61,6 +61,12 @@ def test_busy_on_vllm_running():
     assert en.extract_busy({"vllm": {"tokens_per_second": 0.0}}) is False
 
 
+def test_busy_on_basalt_running_requests():
+    assert en.extract_busy({"basalt": {"requests_running": 2}}) is True
+    assert en.extract_busy({"basalt": {"tokens_per_second": 30.0}}) is True
+    assert en.extract_busy({"basalt": {"requests_running": 0, "tokens_per_second": 0.0}}) is False
+
+
 def test_busy_on_lms_ps_status():
     assert en.extract_busy({"ps": [{"status": "GENERATING"}]}) is True
     assert en.extract_busy({"ps": [{"status": "IDLE"}]}) is False
@@ -80,6 +86,12 @@ def test_counters_read_llama_and_vllm_blocks():
     got = en.extract_counters(s)
     assert got["llama"] == {"gen": 100, "prompt": 40}
     assert got["vllm"] == {"gen": 7, "prompt": None}
+
+
+def test_counters_read_basalt_block():
+    got = en.extract_counters({"basalt": {"total_tokens_generated": 500,
+                                          "total_tokens_prompted": 1000}})
+    assert got == {"basalt": {"gen": 500, "prompt": 1000}}
 
 
 def test_counters_empty_without_token_telemetry():

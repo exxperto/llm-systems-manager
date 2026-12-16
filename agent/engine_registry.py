@@ -25,6 +25,9 @@ from urllib.parse import urlparse
 
 DEFAULT_REGISTRY = "/etc/llm-systems-agent/engines.json"
 DEFAULT_SUDOERS = "/etc/sudoers.d/llm-systems-agent-engines"
+WEB_HELPER = "/usr/local/libexec/llm-engine-register.py"
+WEB_AGENT_USER = "llmsys"
+WEB_INPUT_MAX = 65536
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 _UNIT_RE = re.compile(r"^[A-Za-z0-9_.@-]+\.service$")
 _USER_RE = re.compile(r"^[a-z_][a-z0-9_.-]*$")
@@ -184,6 +187,45 @@ def write_registry(registry_path: str, sudoers_path: str, agent_user: str,
     return norm
 
 
+def validate_web_record(rec: dict) -> dict:
+    """Registration from the browser: no auth-file, and a routable model map."""
+    if not isinstance(rec, dict):
+        raise ValueError("registration body must be an object")
+    allowed = {"id", "type", "unit", "url", "label", "models",
+               "actual_models", "model_map", "gpu"}
+    unknown = sorted(set(rec) - allowed)
+    if unknown:
+        raise ValueError("unsupported registration field(s): " + ", ".join(unknown))
+    if not rec.get("models"):
+        raise ValueError("at least one stable public model alias is required")
+    if not rec.get("actual_models"):
+        raise ValueError("at least one actual model id is required")
+    if not rec.get("model_map"):
+        raise ValueError("model_map is required for actual model ids")
+    norm = validate_record(rec)
+    models = set(norm.get("models") or [])
+    actual = set(norm.get("actual_models") or [])
+    mapping = norm.get("model_map") or {}
+    if set(mapping) - actual:
+        raise ValueError("model_map keys must be listed in actual_models")
+    if set(mapping.values()) - models:
+        raise ValueError("model_map targets must be listed in models")
+    missing = sorted(actual - set(mapping))
+    if missing:
+        raise ValueError("each actual model needs a model_map entry: " + ", ".join(missing))
+    if norm.get("gpu") is not None and norm["gpu"] < 0:
+        raise ValueError("gpu must be a non-negative integer")
+    return norm
+
+
+def register_web_record(payload: dict, *, registry_path: str = DEFAULT_REGISTRY,
+                        sudoers_path: str = DEFAULT_SUDOERS,
+                        agent_user: str = WEB_AGENT_USER) -> dict:
+    norm = validate_web_record(payload)
+    _check_unit(norm["unit"])
+    return write_registry(registry_path, sudoers_path, agent_user, norm)
+
+
 def remove_engine(registry_path: str, sudoers_path: str, agent_user: str,
                   engine_id: str) -> bool:
     rows = read_registry(registry_path)
@@ -252,6 +294,8 @@ def main(argv: list[str] | None = None) -> int:
 
     rm = sub.add_parser("remove", help="remove an engine and its sudoers entries")
     rm.add_argument("--id", required=True)
+    sub.add_parser("register-stdin",
+                   help="root helper: read one registration JSON object from stdin")
     args = p.parse_args(argv)
 
     if hasattr(os, "geteuid") and os.geteuid() != 0 and not args.registry.startswith("/tmp"):
@@ -259,7 +303,19 @@ def main(argv: list[str] | None = None) -> int:
               file=sys.stderr)
         return 2
     try:
-        if args.cmd == "register":
+        if args.cmd == "register-stdin":
+            # Sudoers permits this exact subcommand only; never accept paths,
+            # skip-unit-check or a caller-selected agent user over stdin.
+            raw = sys.stdin.buffer.read(WEB_INPUT_MAX + 1)
+            if len(raw) > WEB_INPUT_MAX:
+                raise ValueError("registration body is too large")
+            try:
+                payload = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError) as e:
+                raise ValueError(f"invalid registration JSON: {e}")
+            rec = register_web_record(payload)
+            print(json.dumps(rec, ensure_ascii=False))
+        elif args.cmd == "register":
             if not args.skip_unit_check:
                 _check_unit(args.unit)
             if args.auth_file and not Path(args.auth_file).is_file():

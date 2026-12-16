@@ -79,3 +79,15 @@ def test_engine_overview_reports_active_real_model(monkeypatch):
     assert g["public_models"] == ["swift-qwen4"]
     assert next(e for e in g["engines"] if e["id"] == "basalt-main")["actual_models"] == [
         "Qwen4-35B-A3B-NVFP4"]
+
+
+def test_deployment_profile_is_single_host_engine(monkeypatch):
+    monkeypatch.setattr(agent_registry, "load_agents", lambda: {"agents": {
+        "a": {"status": "approved"}, "b": {"status": "pending"}}})
+    monkeypatch.setattr(engines, "engine_overview_payload", lambda: {
+        "ok": True, "groups": [{"id": "main"}]})
+    d = engines.deployment_profile_payload()
+    assert d["single_host"] is True
+    assert d["engine_groups"] is True
+    assert d["single_host_engine"] is True
+    assert d["gateway_available"] is False and d["autopilot_available"] is False

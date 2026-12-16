@@ -1143,10 +1143,13 @@ function _sdRenderCards(scope) {
   if (_activeTab === 'overall') {
     _hostPanelLabels();
     const borrowed = layout.overallBorrowed || [];
-    const groups = [
+    let groups = [
       ['llama.cpp', CARD_LABELS], ['LM Studio', CARD_LABELS_LMS], ['vLLM', CARD_LABELS_VLLM], ['Host', CARD_LABELS_HOST],
       ['Manager', CARD_LABELS_MANAGER],
     ];
+    if (window.DeploymentProfile && window.DeploymentProfile.singleHostEngine()) {
+      groups = [['Host', CARD_LABELS_HOST], ['Manager', CARD_LABELS_MANAGER]];
+    }
     const inner = groups.map(([g, map]) => {
       const ids = Object.keys(map);
       const on = ids.filter(id => borrowed.includes(id)).length;

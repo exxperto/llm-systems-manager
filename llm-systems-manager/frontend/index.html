@@ -1624,6 +1624,7 @@ Measurements are the newest Benchmark · Live run per host. A run older than the
           <label for="engineHostSel" style="color:var(--fg-muted);font-size:0.85em;">Host</label>
           <select id="engineHostSel" class="select" onchange="enginesLoadForHost(this.value)"></select>
           <button class="mcbtn mcbtn-ghost mcbtn-sm" onclick="enginesRefresh()"><span class="ic">↻</span> Refresh</button>
+          <button class="mcbtn mcbtn-primary mcbtn-sm" id="engineRegisterBtn" data-admin-only onclick="enginesOpenRegister()">＋ Register engine</button>
           <span id="enginesStatus" class="sub"></span>
         </div>
         <div id="enginesRoot" style="margin-top:10px;">
@@ -1631,6 +1632,17 @@ Measurements are the newest Benchmark · Live run per host. A run older than the
         </div>
       </div>
     </div>
+  </div>
+
+  <div class="settings-overlay" id="engineRegisterOverlay" onclick="if(event.target===this)enginesCloseRegister()">
+    <aside class="sd" role="dialog" aria-modal="true" aria-labelledby="engineRegisterTitle" tabindex="-1">
+      <div class="sd-h">
+        <div><h2 id="engineRegisterTitle">Register engine</h2><div class="sum" id="engineRegisterSum"></div></div>
+        <button type="button" class="ib" onclick="enginesCloseRegister()" title="Close (Esc)" aria-label="Close">✕</button>
+      </div>
+      <div class="sd-b"><div id="engineRegisterBody"></div></div>
+      <div class="sd-f"><span>Registration updates the host allow-list and metadata; it does not start an engine.</span></div>
+    </aside>
   </div>
 
   <!-- Tools sub-tab (#769) — launcher + run ledger + tool modules -->
@@ -2315,6 +2327,7 @@ Measurements are the newest Benchmark · Live run per host. A run older than the
 <script src="/static/js/forecast.js"></script>
 <script src="/static/js/overall.js"></script>
 <script src="/static/js/enginemode.js"></script>
+<script src="/static/js/deployment.js"></script>
 <script src="/static/js/lib/hosts-view.js"></script>
 <script src="/static/js/allhosts.js"></script>
 <script src="/static/js/lib/host-view.js"></script>

@@ -155,6 +155,8 @@ def test_catalog_keeps_the_admin_log_sources_from_operators():
     assert seen == []
     assert tt.validate_args(op, {"provider": "vllm"})[1] is None
     assert tt.run_tool(op, {"host": "box", "provider": "vllm", "lines": 5})[0] == {"source": "vllm"}
+    assert tt.validate_args(op, {"provider": "basalt"})[1] is None
+    assert tt.run_tool(op, {"host": "box", "provider": "basalt", "lines": 5})[0] == {"source": "basalt"}
     adm = {t.name: t for t in tt.catalog(reg, _cfg(), "admin")}["log_tail"]
     assert adm is reg["log_tail"] and tt.validate_args(adm, {"provider": "manager"})[1] is None
     assert tt.run_tool(adm, {"provider": "manager", "lines": 5})[0] == {"source": "manager"}
@@ -461,6 +463,26 @@ def test_load_and_unload_reject_vllm_but_restart_still_allows_it():
     assert err == "provider must be one of llama, lms"
     _, err = tt.validate_args(reg["restart_provider"], {"provider": "vllm", "host": "box"})
     assert err is None
+
+
+def test_basalt_is_known_to_read_enums_and_log_sources_but_not_to_actions():
+    assert tt.PROVIDER_LABEL["basalt"] == "Basalt"
+    assert "basalt" in tt._READ_PROVIDER_ENUM["enum"]
+    assert "basalt" in tt.LOG_SOURCES
+    # Act tools keep llama/lms/vllm: a Basalt restart goes through the engine
+    # coordinator, and load/unload stay llama/LM Studio-only.
+    assert tt._PROVIDER_ENUM["enum"] == ["llama", "lms", "vllm"]
+    assert tt._LOAD_PROVIDER_ENUM["enum"] == ["llama", "lms"]
+    reg = tt.build_registry(_deps())
+    assert tt.validate_args(reg["hosts_overview"], {"provider": "basalt"})[1] is None
+    assert tt.validate_args(reg["log_tail"], {"provider": "basalt"})[1] is None
+    _, err = tt.validate_args(reg["restart_provider"], {"provider": "basalt", "host": "box"})
+    assert err == "provider must be one of llama, lms, vllm"
+    _, err = tt.validate_args(reg["load_model"], {"provider": "basalt", "host": "box", "model": "m"})
+    assert err == "provider must be one of llama, lms"
+    _, err = tt.validate_args(reg["start_benchmark"],
+                              {"kind": "live", "host": "box", "model": "m", "provider": "basalt"})
+    assert err == "provider must be one of llama, lms, vllm"
 
 
 def test_models_rows_with_a_host_filter_ignores_models_loaded_elsewhere():
@@ -1015,7 +1037,7 @@ def test_filter_log_lines_search_level_since_and_paging(new_york):
 def test_prod_log_tail_routes_every_source(monkeypatch, tmp_path):
     import agent_registry
     import discord_bot
-    agents = {"A1": {"hostname": "box", "status": "approved", "capabilities": {"llama": True, "vllm": True}},
+    agents = {"A1": {"hostname": "box", "status": "approved", "capabilities": {"llama": True, "vllm": True, "basalt": True}},
               "A2": {"hostname": "vm", "status": "approved", "capabilities": {"vllm": True}},
               "A3": {"hostname": "mac", "status": "approved", "capabilities": {"lms": True}}}
     monkeypatch.setattr(agent_registry, "load_agents", lambda: {"agents": agents})
@@ -1050,6 +1072,9 @@ def test_prod_log_tail_routes_every_source(monkeypatch, tmp_path):
     assert asked[-1] == ("box", "/agent/log/tail")
     assert deps["log_tail"]("mac", "lms", 5)["note"] == "LM Studio serves no log through the agent"
     assert deps["log_tail"]("box", "lms", 5)["note"] == "box does not serve LM Studio"
+    assert deps["log_tail"]("box", "basalt", 5) == {"host": "box", "source": "basalt", "lines": [f"box /basalt/log/tail {i}" for i in range(5, 10)], "matched": 10, "older": 5, "newer": 0}
+    assert deps["log_tail"]("mac", "basalt", 5)["note"] == "mac does not serve Basalt"
+    assert deps["log_tail"]("all", "basalt", 5)["host"] == "box"
     # `all` for a provider log covers only the hosts that serve it; the agent log covers every host
     assert deps["log_tail"]("all", "llama", 10)["host"] == "box"
     assert [h["host"] for h in deps["log_tail"]("all", "agent", 15)["hosts"]] == ["box", "mac", "vm"]

@@ -21,7 +21,7 @@ MAX_GAP_S = 120.0
 AGENT_EVICT_S = 24 * 3600.0
 PRUNE_INTERVAL_S = 3600.0
 
-PROVIDERS = ("llama", "vllm", "lms")
+PROVIDERS = ("llama", "vllm", "lms", "basalt")
 # Live buckets also carry the system-only push (#1041); energy accounting reads PROVIDERS only.
 LIVE_PROVIDERS = PROVIDERS + ("system",)
 
@@ -70,7 +70,8 @@ def extract_busy(sample: dict) -> bool:
     """True when the sample shows inference activity on any provider block."""
     s = sample or {}
     for key, gauges in (("llama", ("requests_processing", "tokens_per_second")),
-                        ("vllm", ("requests_running", "tokens_per_second"))):
+                        ("vllm", ("requests_running", "tokens_per_second")),
+                        ("basalt", ("requests_running", "tokens_per_second"))):
         blk = s.get(key) or {}
         for g in gauges:
             v = blk.get(g)
@@ -86,7 +87,7 @@ def extract_busy(sample: dict) -> bool:
 def extract_counters(sample: dict) -> dict:
     """Cumulative token counters per provider block; {} without telemetry."""
     out: dict = {}
-    for key in ("llama", "vllm"):
+    for key in ("llama", "vllm", "basalt"):
         blk = (sample or {}).get(key) or {}
         gen = blk.get("total_tokens_generated")
         prompt = blk.get("total_tokens_prompted")
@@ -129,6 +130,17 @@ def _llama_models(sample: dict) -> "list[str]":
     return [m] if m else []
 
 
+def _basalt_models(sample: dict) -> "list[str]":
+    """Resident basalt models: the loaded_models list while serving, else the models list."""
+    b = (sample or {}).get("basalt") or {}
+    if b.get("state") != "running":
+        return []
+    loaded = b.get("loaded_models")
+    if not isinstance(loaded, list):
+        loaded = b.get("models")
+    return [str(m) for m in loaded or [] if m]
+
+
 def extract_models(sample: dict) -> dict:
     """{provider: [model ids]} resident in one sample; STOPPED LMS rows are unloaded."""
     s = sample or {}
@@ -143,6 +155,9 @@ def extract_models(sample: dict) -> dict:
            and p.get("model") and str(p.get("status") or "").upper() != "STOPPED"]
     if lms:
         out["lms"] = lms
+    basalt = _basalt_models(s)
+    if basalt:
+        out["basalt"] = basalt
     return out
 
 

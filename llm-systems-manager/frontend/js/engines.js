@@ -1,6 +1,7 @@
 // LLM Control -> Engines: mutually exclusive local engines behind one front.
 (function () {
-  const S = { hostId: '', data: null, hosts: null, timer: null };
+  const S = { hostId: '', data: null, hosts: null, timer: null,
+    registerEdit: null, registerSchema: null };
 
   function esc(v) {
     return String(v == null ? '' : v).replace(/[&<>"']/g, ch => ({
@@ -116,6 +117,7 @@
     if (!root || !d) return;
     const registry = d.registry || [];
     const groups = d.groups || [];
+    const isAdmin = !!(window._me && window._me.admin_access);
     const byId = Object.fromEntries(registry.map(r => [r.id, r]));
     const allMembers = new Set(groups.flatMap(g => (g.members || []).map(m => m.engine_id)));
     const free = registry.filter(r => !allMembers.has(r.id));
@@ -124,10 +126,10 @@
     if (!registry.length && !groups.length) {
       html += `
         <div class="sub" style="max-width:920px;line-height:1.5;">
-          No engines are registered on the agent host yet. Registration is a local root operation; it validates the existing
-          systemd unit and writes a narrow allow-list. The manager never chooses an arbitrary unit or shell command.
-          On the host, create/verify <code>vllm-main.service</code> and <code>basalt-main.service</code>, then run the local
-          <code>engine_registry.py register</code> command for each one. Start/stop is controlled only through this group after that.
+          No engines are registered on the agent host yet. Verify the systemd unit on the host, then use
+          <b>Register engine</b> here (admin) to validate it and add a narrow allow-list entry. The manager never chooses
+          an arbitrary unit or shell command; registration does not start the engine. Local root
+          <code>engine_registry.py register</code> remains available for special cases such as an auth file.
         </div>`;
     }
 
@@ -191,6 +193,7 @@
                       onclick="enginesRestart('${esc(g.id).replace(/'/g, '')}','${esc(m.engine_id).replace(/'/g, '')}')"
                       ${!isActive || running ? 'disabled' : ''}
                       title="${isActive ? 'Drain, stop, start and warm this engine again' : 'Only the active engine can be restarted'}">↻ Restart</button>
+                    ${isAdmin ? `<button class="mcbtn mcbtn-ghost mcbtn-sm" onclick="enginesOpenRegister('${esc(m.engine_id).replace(/'/g, '')}')">Edit</button>` : ''}
                     ${canRemove ? `<button class="mcbtn mcbtn-ghost mcbtn-sm" onclick="enginesRemoveMember('${esc(g.id).replace(/'/g, '')}','${esc(m.engine_id).replace(/'/g, '')}')">Remove</button>` : ''}
                   </div>
                 </div>`;
@@ -313,6 +316,136 @@
     } catch (e) { setStatus('Stop refused: ' + e.message, true); }
   }
 
+  function _csv(s) {
+    return String(s || '').split(',').map(x => x.trim()).filter(Boolean);
+  }
+
+  function _mapFromText(s) {
+    const out = {};
+    String(s || '').split(',').forEach(part => {
+      const i = part.indexOf('=');
+      if (i < 0) return;
+      const native = part.slice(0, i).trim(), alias = part.slice(i + 1).trim();
+      if (native && alias) out[native] = alias;
+    });
+    return out;
+  }
+
+  function renderRegisterForm() {
+    const body = $('engineRegisterBody');
+    if (!body) return;
+    const schema = S.registerSchema || {};
+    const existing = S.registerEdit
+      ? ((S.data && S.data.registry) || []).find(r => r.id === S.registerEdit) || null
+      : null;
+    const types = schema.types || ['vllm', 'basalt'];
+    const defaults = schema.default_urls || {};
+    const r = existing || {
+      id: '', type: types[0], unit: '', api_url: defaults[types[0]] || '',
+      label: '', gpu: null, models: [], actual_models: [], model_map: {},
+    };
+    const units = (schema.units || []).slice();
+    if (r.unit && !units.some(u => u.unit === r.unit)) units.unshift({ unit: r.unit, registered_id: r.id });
+    const unitOpts = units.map(u => {
+      const used = u.registered_id && u.registered_id !== r.id ? ' (in use)' : '';
+      return `<option value="${esc(u.unit)}">${esc(u.unit)}${u.registered_id ? ' · registered as ' + esc(u.registered_id) : ''}${used}</option>`;
+    }).join('');
+    const typeOpts = types.map(t => `<option value="${esc(t)}"${t === r.type ? ' selected' : ''}>${t === 'vllm' ? 'vLLM' : t === 'basalt' ? 'Basalt' : esc(t)}</option>`).join('');
+    const mapText = Object.entries(r.model_map || {}).map(([k, v]) => k + '=' + v).join(', ');
+    $('engineRegisterTitle').textContent = existing ? 'Edit registered engine' : 'Register engine';
+    $('engineRegisterSum').textContent = existing ? existing.id : (S.hostId ? 'New engine on this host' : '');
+    body.innerHTML = `<div class="eng-reg">
+      <div class="eng-reg-field"><label for="engRegUnit">Systemd unit</label>
+        <input id="engRegUnit" list="engRegUnits" value="${esc(r.unit || '')}" placeholder="vllm-alt.service">
+        <datalist id="engRegUnits">${unitOpts}</datalist>
+        <div class="eng-reg-help">Choose an installed systemd service or type its exact name. The unit is not started.</div></div>
+      <div class="eng-reg-grid">
+        <div class="eng-reg-field"><label for="engRegType">Engine type</label><select id="engRegType" class="select">${typeOpts}</select></div>
+        <div class="eng-reg-field"><label for="engRegId">Engine ID</label><input id="engRegId" value="${esc(r.id)}" ${existing ? 'disabled' : ''} placeholder="vllm-alt"></div>
+      </div>
+      <div class="eng-reg-grid">
+        <div class="eng-reg-field"><label for="engRegLabel">Label</label><input id="engRegLabel" value="${esc(r.label || '')}" placeholder="vLLM alternate"></div>
+        <div class="eng-reg-field"><label for="engRegGpu">GPU index</label><input id="engRegGpu" type="number" min="0" value="${r.gpu == null ? '' : esc(r.gpu)}" placeholder="optional"></div>
+      </div>
+      <div class="eng-reg-field"><label for="engRegUrl">Loopback API URL</label><input id="engRegUrl" value="${esc(r.api_url || '')}" placeholder="${esc(defaults.vllm || 'http://127.0.0.1:8001')}"></div>
+      <div class="eng-reg-field"><label for="engRegModels">Stable API alias(es)</label><input id="engRegModels" value="${esc((r.models || []).join(', '))}" placeholder="swift-qwen4"><div class="eng-reg-help">Clients keep using these ids. Comma-separated.</div></div>
+      <div class="eng-reg-field"><label for="engRegActual">Actual model ID(s)</label><input id="engRegActual" value="${esc((r.actual_models || []).join(', '))}" placeholder="Qwen4-35B-A3B-NVFP4"><div class="eng-reg-help">What /v1/models reports as the real connected model. Comma-separated.</div></div>
+      <div class="eng-reg-field"><label for="engRegMap">Model mapping</label><input id="engRegMap" value="${esc(mapText)}" placeholder="Qwen4-35B-A3B-NVFP4=swift-qwen4"><div class="eng-reg-help">native-id=served-alias, comma-separated. Leave empty to map each actual model to the first alias.</div></div>
+      <div id="engRegError" class="eng-reg-error"></div>
+      <div class="llm-toolbar" style="margin-top:12px;"><button type="button" class="mcbtn mcbtn-primary mcbtn-sm" id="engRegSubmit">${existing ? 'Save registration' : 'Register engine'}</button><button type="button" class="mcbtn mcbtn-ghost mcbtn-sm" onclick="enginesCloseRegister()">Cancel</button></div>
+    </div>`;
+    const unit = $('engRegUnit'), type = $('engRegType'), id = $('engRegId'), url = $('engRegUrl');
+    const syncId = () => {
+      if (S.registerEdit || !id || id.value.trim()) return;
+      if (unit && unit.value) id.value = unit.value.replace(/\.service$/, '');
+    };
+    if (unit) unit.addEventListener('change', () => { syncId(); });
+    if (type) type.addEventListener('change', () => {
+      if (!S.registerEdit && url && defaults[type.value]) url.value = defaults[type.value];
+      if (!S.registerEdit && !id.value.trim()) syncId();
+    });
+    const submit = $('engRegSubmit');
+    if (submit) submit.addEventListener('click', submitRegister);
+  }
+
+  async function openRegister(engineId) {
+    if (window._me && window._me.admin_access === false) {
+      setStatus('Admin role is required to register engines', true); return;
+    }
+    if (!S.hostId) { setStatus('Select a host first', true); return; }
+    S.registerEdit = engineId || null;
+    try {
+      S.registerSchema = await api(`/api/agents/${encodeURIComponent(S.hostId)}/engines/registry/schema`);
+      renderRegisterForm();
+      const overlay = $('engineRegisterOverlay');
+      if (overlay) overlay.classList.add('open');
+    } catch (e) {
+      setStatus('Registry schema failed: ' + e.message, true);
+    }
+  }
+
+  function closeRegister() {
+    const overlay = $('engineRegisterOverlay');
+    if (overlay) overlay.classList.remove('open');
+    S.registerEdit = null;
+  }
+
+  async function submitRegister() {
+    const body = $('engineRegisterBody');
+    const err = $('engRegError');
+    if (!body || !err) return;
+    err.textContent = '';
+    const type = ($('engRegType') || {}).value || '';
+    const id = (($('engRegId') || {}).value || '').trim();
+    const unit = ($('engRegUnit') || {}).value || '';
+    const label = (($('engRegLabel') || {}).value || '').trim();
+    const url = (($('engRegUrl') || {}).value || '').trim();
+    const gpuRaw = (($('engRegGpu') || {}).value || '').trim();
+    const models = _csv(($('engRegModels') || {}).value);
+    const actual = _csv(($('engRegActual') || {}).value);
+    let mapping = _mapFromText(($('engRegMap') || {}).value);
+    if (!Object.keys(mapping).length && actual.length && models.length) {
+      mapping = Object.fromEntries(actual.map(m => [m, models[0]]));
+    }
+    const bad = message => { err.textContent = message; return false; };
+    if (!id || !unit || !type || !url) return bad('Unit, engine ID, type and URL are required.');
+    if (!models.length) return bad('At least one stable API alias is required.');
+    if (!actual.length) return bad('At least one actual model ID is required.');
+    if (actual.some(m => !mapping[m])) return bad('Each actual model needs a model mapping. Use native=served-alias.');
+    if (Object.values(mapping).some(a => !models.includes(a))) return bad('Model mapping targets must be stable aliases.');
+    const btn = $('engRegSubmit'); if (btn) btn.disabled = true;
+    try {
+      await api(`/api/agents/${encodeURIComponent(S.hostId)}/engines/registry/${encodeURIComponent(id)}`,
+        jsonOptions('PUT', { id, type, unit, url, label, gpu: gpuRaw === '' ? null : Number(gpuRaw),
+          models, actual_models: actual, model_map: mapping }));
+      closeRegister();
+      await loadForHost(S.hostId);
+      if (typeof showToast === 'function') showToast('Engine registry', `${id} registered. It was not started; add it to a group to use it.`, 'info');
+    } catch (e) {
+      err.textContent = e.message;
+    } finally { if (btn) btn.disabled = false; }
+  }
+
   window.enginesEnter = function () {
     if (!S.hosts) loadHosts();
     else if (S.hostId && S.data) schedule();
@@ -326,4 +459,6 @@
   window.enginesStart = (groupId, target) => switchEngine(groupId, target, 'start');
   window.enginesRestart = (groupId, target) => switchEngine(groupId, target, 'restart');
   window.enginesStop = stopEngine;
+  window.enginesOpenRegister = openRegister;
+  window.enginesCloseRegister = closeRegister;
 })();

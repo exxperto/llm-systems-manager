@@ -2425,6 +2425,28 @@ Signed-in projection of the provider registry used by Tools. Each row has
 vLLM: `benchmark`, `autotune`, `reportcard`; llama.cpp adds `quality`). Tools
 target pickers use this list instead of a hard-coded provider list.
 
+### `GET /api/agents/<agent_id>/engines/registry/schema`
+
+**Access:** [Admin]. Read-only engine-registration schema: supported types
+(`vllm`, `basalt`), default loopback URLs and installed systemd services with
+any already-registered id. No secrets.
+
+### `PUT /api/agents/<agent_id>/engines/registry/<engine_id>`
+
+**Access:** [Admin]. Registers or updates an engine instance through the
+root-owned registration helper. Body fields: `type`, `unit`, `url`, `label`,
+`models`, `actual_models`, `model_map`, optional `gpu`. Validation rejects
+unknown fields, non-loopback URLs, unknown engine types, missing model
+mapping and unit/URL conflicts. Registration does not start the engine or add
+it to a group; `auth_file` is not accepted here. Audited as `engine.register`.
+
+### `GET /api/deployment-profile`
+
+Read-only profile derived from the approved agents and engine groups:
+`single_host`, `engine_groups`, `single_host_engine`, `gateway_available`,
+`autopilot_available`. The engine-only UI uses it to hide multi-host fleet,
+Gateway/Autopilot and legacy provider surfaces.
+
 ### Engine front `/v1/models`
 
 The stable front returns the active engine's real model list when the engine

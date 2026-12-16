@@ -808,7 +808,7 @@ _apply_sudoers_and_wrapper() {
   # Hosts that don't manage vLLM get no vLLM root grants at all.
   if ! _vllm_grant_wanted; then
     sed -i -e '/^Cmnd_Alias LSA_VLLM/,/llm-vllm-svcconfig-apply ""$/d' \
-           -e 's/, LSA_VLLM$//' "$tmp_sudoers"
+           -e 's/, LSA_VLLM,/,/' "$tmp_sudoers"
   fi
   chmod 0440 "$tmp_sudoers"
   if ! _vout="$($SUDO visudo -c -f "$tmp_sudoers" 2>&1)"; then
@@ -1219,6 +1219,7 @@ if $DO_UNINSTALL; then
       $SUDO rm -f /etc/sudoers.d/llm-systems-agent
       echo "    ✓ removed /etc/sudoers.d/llm-systems-agent"
     fi
+    $SUDO rm -f /usr/local/libexec/llm-engine-register.py
   else
     PLIST="$HOME/Library/LaunchAgents/com.llm-systems-agent.plist"
     if [[ -f "$PLIST" ]]; then
@@ -4398,6 +4399,10 @@ $SUDO cp "$SRC_DIR/telemetry_report.py"        "$INSTALL_DIR/"
 $SUDO cp "$SRC_DIR/engine_groups.py"           "$INSTALL_DIR/"
 $SUDO cp "$SRC_DIR/engine_front.py"            "$INSTALL_DIR/"
 $SUDO cp "$SRC_DIR/engine_registry.py"         "$INSTALL_DIR/"
+if [[ "$AGENT_OS" == "linux" ]]; then
+  $SUDO install -D -m 0755 -o root -g root \
+    "$SRC_DIR/engine_registry.py" /usr/local/libexec/llm-engine-register.py
+fi
 $SUDO chown "$USER_ARG:$USER_GROUP" \
   "$INSTALL_DIR/llm-systems-agent.py" \
   "$INSTALL_DIR/buffered_metric_client.py" \

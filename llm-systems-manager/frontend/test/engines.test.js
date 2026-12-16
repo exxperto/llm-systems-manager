@@ -29,7 +29,8 @@ describe('Engines UI', () => {
     document.body.innerHTML = `
       <select id="engineHostSel"></select>
       <div id="enginesStatus"></div>
-      <div id="enginesRoot"></div>`;
+      <div id="enginesRoot"></div>
+      <div class="settings-overlay" id="engineRegisterOverlay"><div id="engineRegisterTitle"></div><div id="engineRegisterSum"></div><div id="engineRegisterBody"></div></div>`;
     const store = {};
     Object.defineProperty(window, 'localStorage', {
       configurable: true,
@@ -42,12 +43,20 @@ describe('Engines UI', () => {
     window._activeTab = 'llm';
     window._subTabState = { llm: 'engines' };
     window._themedConfirm = async () => true;
+    window._me = { admin_access: true };
     window.fetch = vi.fn(async (url, opts) => {
       calls.push({ url, opts });
       if (url === '/api/agents/hosts') {
         return jsonResponse({ hosts: [{ agent_id: 'a', hostname: 'gpu-ai', online: true }] });
       }
       if (url === '/api/agents/a/engines') return jsonResponse(state);
+      if (url.includes('/engines/registry/schema')) return jsonResponse({
+        ok: true, types: ['vllm', 'basalt'],
+        default_urls: { vllm: 'http://127.0.0.1:8001', basalt: 'http://127.0.0.1:8080' },
+        units: [{ unit: 'vllm-main.service', registered_id: 'vllm-main' },
+                { unit: 'vllm-alt.service', registered_id: null }],
+      });
+      if (url.includes('/engines/registry/')) return jsonResponse({ ok: true, engine: { id: 'vllm-alt' } });
       if (url.includes('/engine-groups/main/switch')) return jsonResponse({ ok: true, job: { id: 'j1' } });
       if (url.includes('/engine-groups/main/stop')) return jsonResponse({ ok: true, job: { id: 'j2' } });
       throw new Error('unexpected fetch ' + url);
@@ -94,5 +103,33 @@ describe('Engines UI', () => {
     expect(call).toBeTruthy();
     expect(call.url).toBe('/api/agents/a/engine-groups/main/stop');
     expect(call.opts.method).toBe('POST');
+  });
+
+  test('register modal posts a new engine and does not start it', async () => {
+    window.enginesEnter();
+    for (let i = 0; i < 10 && !document.getElementById('enginesRoot').textContent.includes('Start'); i++) {
+      await new Promise(r => setTimeout(r, 0));
+    }
+    await window.enginesOpenRegister();
+    expect(document.getElementById('engineRegisterOverlay').classList.contains('open')).toBe(true);
+    document.getElementById('engRegUnit').value = 'vllm-alt.service';
+    document.getElementById('engRegUnit').dispatchEvent(new Event('change'));
+    document.getElementById('engRegType').value = 'vllm';
+    document.getElementById('engRegId').value = 'vllm-alt';
+    document.getElementById('engRegLabel').value = 'vLLM alt';
+    document.getElementById('engRegUrl').value = 'http://127.0.0.1:8011';
+    document.getElementById('engRegModels').value = 'swift-qwen4';
+    document.getElementById('engRegActual').value = 'swift-qwen4-alt';
+    document.getElementById('engRegMap').value = 'swift-qwen4-alt=swift-qwen4';
+    document.getElementById('engRegSubmit').click();
+    await new Promise(r => setTimeout(r, 20));
+    const call = calls.find(c => c.url.includes('/engines/registry/vllm-alt'));
+    expect(call).toBeTruthy();
+    expect(call.opts.method).toBe('PUT');
+    const body = JSON.parse(call.opts.body);
+    expect(body.unit).toBe('vllm-alt.service');
+    expect(body.actual_models).toEqual(['swift-qwen4-alt']);
+    expect(body.model_map).toEqual({ 'swift-qwen4-alt': 'swift-qwen4' });
+    expect(calls.some(c => /\/switch$/.test(c.url) || /\/start$/.test(c.url))).toBe(false);
   });
 });

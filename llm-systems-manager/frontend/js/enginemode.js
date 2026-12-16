@@ -223,6 +223,7 @@
       applyVisibility();
       renderHeader();
       renderPanel();
+      if (window.DeploymentProfile) window.DeploymentProfile.apply();
       setTimeout(enforceAllProviders, 250);
     } catch (e) {
       renderHeader();

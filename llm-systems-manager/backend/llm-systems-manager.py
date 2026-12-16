@@ -1184,6 +1184,7 @@ def index():
     globals_js = (
         f"window.__MGR_AGENT={_safe_js(agent_registry.self_agent_id())};"
         f"window.__AE_WS_URL__={_safe_js(proxies.ae_ws_url_for_browser())};"
+        f"window.__DEPLOYMENT_PROFILE__={_safe_js(engines.deployment_profile_payload())};"
     )
     html = html.replace("</head>", f"<script>{globals_js}</script>\n</head>", 1)
     # Brand palette → :root vars consumed by the header logo, so the logged-in
@@ -4525,6 +4526,7 @@ _AUDIT_LABELS: dict[str, str] = {
     "tools.autotune": "Started an autotune run", "tools.vllm-bench": "Started a vLLM benchmark",
     "engine.switch": "Switched the active engine on a host",
     "engine.stop": "Stopped the active engine on a host",
+    "engine.register": "Registered or updated an engine on a host",
     "engine.group.save": "Saved an engine group on a host",
     "engine.member.add": "Added an engine to a host group",
     "engine.member.remove": "Removed an engine from a host group",
@@ -4669,6 +4671,8 @@ _AUDIT_ROUTES += [
      "engine.switch", "agent.engine"),
     ("POST", re.compile(r"^/api/agents/(?P<t>[^/]+)/engine-groups/[^/]+/stop$"),
      "engine.stop", "agent.engine"),
+    ("PUT", re.compile(r"^/api/agents/(?P<t>[^/]+)/engines/registry/[^/]+$"),
+     "engine.register", "agent.engine"),
     ("PUT", re.compile(r"^/api/agents/(?P<t>[^/]+)/engine-groups/[^/]+$"),
      "engine.group.save", "agent.engine"),
     ("PUT", re.compile(r"^/api/agents/(?P<t>[^/]+)/engine-groups/[^/]+/members/[^/]+$"),

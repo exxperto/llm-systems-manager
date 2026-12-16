@@ -26,4 +26,6 @@ Cmnd_Alias LSA_VLLM  = /usr/bin/systemctl start ${VLLM_UNIT}, \
                        /usr/bin/systemctl restart ${VLLM_UNIT}, \
                        /usr/local/sbin/llm-vllm-svcconfig-apply ""
 
-${AGENT_USER} ALL=(root) NOPASSWD: LSA_LLAMA, LSA_PERF, LSA_VLLM
+Cmnd_Alias LSA_ENGINE = /usr/bin/python3 /usr/local/libexec/llm-engine-register.py register-stdin
+
+${AGENT_USER} ALL=(root) NOPASSWD: LSA_LLAMA, LSA_PERF, LSA_VLLM, LSA_ENGINE

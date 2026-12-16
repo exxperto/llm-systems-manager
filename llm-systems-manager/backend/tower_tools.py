@@ -910,7 +910,7 @@ def audit_status_clause(status) -> "tuple[Optional[str], list]":
     return None, []
 
 
-LOG_SOURCES = ("llama", "lms", "vllm", "agent", "manager", "alarm_engine")
+LOG_SOURCES = ("llama", "lms", "vllm", "basalt", "agent", "manager", "alarm_engine")
 LOG_ADMIN_SOURCES = ("agent", "manager", "alarm_engine")
 LOG_LINES_MAX = 200
 # A level token bounded by brackets, whitespace or a colon: "[ERROR]", " ERROR ", "error:", never "severity=critical".
@@ -1004,8 +1004,11 @@ ACT_TOOL_NAMES = ("load_model", "unload_model", "wake_server", "restart_provider
 WAIT_KINDS = ("host_awake", "model_loaded", "model_ready", "run_done", "reportcard_done")
 BENCH_KINDS = ("live", "reportcard")
 TOOL_NAMES = READ_TOOL_NAMES + ASK_TOOL_NAMES + TIMER_TOOL_NAMES + ACT_TOOL_NAMES
-PROVIDER_LABEL = {"llama": "llama.cpp", "lms": "LM Studio", "vllm": "vLLM"}
+PROVIDER_LABEL = {"llama": "llama.cpp", "lms": "LM Studio", "vllm": "vLLM", "basalt": "Basalt"}
 _PROVIDER_ENUM = {"type": "string", "enum": ["llama", "lms", "vllm"]}
+# Read tools may filter by Basalt; act tools keep the action enum because a Basalt
+# restart goes through the engine coordinator, not a direct provider action.
+_READ_PROVIDER_ENUM = {"type": "string", "enum": ["llama", "lms", "vllm", "basalt"]}
 _GROUP_DIMS = ("rule", "host", "severity", "status", "day", "hour", "hour_of_day")
 # vLLM has no load/unload endpoint, so those two tools drop it from their enum.
 _LOAD_PROVIDER_ENUM = {"type": "string", "enum": ["llama", "lms"]}
@@ -1127,7 +1130,7 @@ def build_registry(deps: dict) -> "dict[str, Tool]":
         Tool("hosts_overview", "Every host in one call: providers, online, resident model, busy, watts, CPU %, RAM %, GPU % "
              "and GPU temp. Filter by provider, online or busy; sort_by ranks hosts (watts, cpu_pct, ram_pct, gpu_pct, "
              "gpu_temp_c, age_s, hostname). Current state only: trends are host_history.",
-             _obj({"provider": _PROVIDER_ENUM, "online": {"type": "boolean"}, "busy": {"type": "boolean"},
+             _obj({"provider": _READ_PROVIDER_ENUM, "online": {"type": "boolean"}, "busy": {"type": "boolean"},
                    "sort_by": {"type": "string", "enum": list(_OVERVIEW_SORTS)}}), "read", "read",
              lambda a: deps["hosts"](a.get("provider"), a.get("online"), a.get("busy"), a.get("sort_by"))),
         Tool("host_detail", "Current state of one or more hosts (host=name, a comma-separated list, or all): hardware "
@@ -1211,7 +1214,7 @@ def build_registry(deps: dict) -> "dict[str, Tool]":
         Tool("bench_speed", "Measured decode speed per host for a model.", _obj({"model": {"type": "string"}}, ["model"]),
              "read", "read", lambda a: deps["speed"](a["model"])),
         Tool("service_health", "Manager, alarm engine and agent health.", _obj({}), "read", "read", lambda a: deps["health"]()),
-        Tool("log_tail", "Newest lines of a log: provider server logs (llama, lms, vllm) or the agent log on a host "
+        Tool("log_tail", "Newest lines of a log: provider server logs (llama, lms, vllm, basalt) or the agent log on a host "
              "(host=name, a comma-separated list, or all), or the manager / alarm_engine service log. search "
              "(case-insensitive), level (error, warning) and since (30m, 2h, a date, ISO) filter before the line cap; "
              "before skips the newest N matches to page back. host is not needed for manager or alarm_engine. "

@@ -166,6 +166,34 @@ def test_two_agents_tracked_independently(rig):
     assert out[A1]["tokens_gen"] == 10 and out[A2]["tokens_gen"] == 1
 
 
+def _basalt_sample(gen=None, prompt=None, busy=False, models=("swift-qwen4",), host="box"):
+    return {"host": host, "gpu": {"power_watts": 300.0},
+            "basalt": {"state": "running",
+                       "requests_running": 2 if busy else 0,
+                       "tokens_per_second": 30.0 if busy else 0.0,
+                       "total_tokens_generated": gen,
+                       "total_tokens_prompted": prompt,
+                       "loaded_models": list(models)}}
+
+
+def test_basalt_sample_contributes_tokens_busy_state_and_resident_model(rig):
+    store, _, acc = rig
+    store.set(A1, "basalt", _basalt_sample(gen=100, prompt=50), 1000.0)
+    acc.tick(now=1000.0)
+    store.set(A1, "basalt", _basalt_sample(gen=160, prompt=70, busy=True), 1010.0)
+    inc = acc.tick(now=1010.0)[0]
+    assert inc["tokens_gen"] == 60 and inc["tokens_prompt"] == 20
+    # requests_running/tokens_per_second make the tick busy.
+    assert inc["active_s"] == 10.0 and inc["active_energy_wh"] == inc["energy_wh"]
+    m = {x["model"]: x for x in inc["models"]}
+    assert m["swift-qwen4"]["tokens_gen"] == 60 and m["swift-qwen4"]["tokens_prompt"] == 20
+
+
+def test_providers_tuple_includes_basalt():
+    assert "basalt" in en.PROVIDERS
+    assert "basalt" in en.LIVE_PROVIDERS
+
+
 def test_hour_bucket_assignment(rig):
     store, _, acc = rig
     store.set(A1, "llama", _llama_sample(), 7100.0)
@@ -507,6 +535,13 @@ def test_extract_models_per_provider():
     assert en.extract_models({"vllm": {"state": "stopped", "model": "v"}}) == {}
     assert en.extract_models({"ps": [{"model": "a", "status": "IDLE"}, {"model": "b", "status": "STOPPED"}]}) == {"lms": ["a"]}
     assert en.model_key("Qwen3-8B@q6_k") == "qwen3-8b"
+
+
+def test_extract_models_basalt_counts_loaded_models_while_serving():
+    assert en.extract_models({"basalt": {"state": "running", "loaded_models": ["a", "b"]}}) == {"basalt": ["a", "b"]}
+    assert en.extract_models({"basalt": {"state": "running", "models": ["a"]}}) == {"basalt": ["a"]}
+    assert en.extract_models({"basalt": {"state": "down", "loaded_models": ["a"]}}) == {}
+    assert en.extract_models({"basalt": {"state": "running"}}) == {}
 
 
 def test_model_rows_persist_and_prune_with_host_rows():

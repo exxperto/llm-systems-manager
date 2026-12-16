@@ -51,6 +51,7 @@ _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 _UNIT_RE = re.compile(r"^[A-Za-z0-9_.@-]+\.service$")
 _SUPPORTED_TYPES = ("vllm", "basalt")
 _LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
+REGISTER_HELPER = "/usr/local/libexec/llm-engine-register.py"
 _ctx = None
 _control: "EngineControl | None" = None
 
@@ -334,6 +335,49 @@ def _real_port_open(api_url: str, timeout: float = 0.4) -> bool:
         return False
 
 
+def _real_engine_register(payload: dict) -> dict:
+    """Run the root-owned registration helper through its exact sudoers rule."""
+    try:
+        r = subprocess.run(
+            ["sudo", "-n", "/usr/bin/python3", REGISTER_HELPER, "register-stdin"],
+            input=json.dumps(payload, ensure_ascii=False), capture_output=True,
+            text=True, timeout=20,
+        )
+    except Exception as e:
+        raise EngineControlError(f"engine registration helper failed: {e}", 503)
+    if r.returncode != 0:
+        detail = (r.stderr or r.stdout or "registration failed").strip()
+        if detail.startswith("error: "):
+            detail = detail[7:]
+        raise EngineControlError(detail, 400)
+    try:
+        rec = json.loads((r.stdout or "").strip() or "{}")
+    except ValueError:
+        raise EngineControlError("registration helper returned invalid JSON", 503)
+    if not isinstance(rec, dict) or not rec.get("id"):
+        raise EngineControlError("registration helper returned no engine record", 503)
+    return rec
+
+
+def _installed_service_units() -> list[str]:
+    try:
+        r = subprocess.run(
+            ["systemctl", "list-unit-files", "--type=service", "--no-legend",
+             "--no-pager"],
+            capture_output=True, text=True, timeout=10,
+        )
+    except Exception:
+        return []
+    if r.returncode != 0:
+        return []
+    out = []
+    for line in (r.stdout or "").splitlines():
+        parts = line.split()
+        if parts and parts[0].endswith(".service"):
+            out.append(parts[0])
+    return sorted(set(out))[:500]
+
+
 def _real_gpu_free_mib(index: int) -> Optional[float]:
     try:
         r = subprocess.run(
@@ -366,6 +410,7 @@ class EngineControl:
         poll_interval_s: float = 0.5,
         request_get: Optional[Callable[..., Any]] = None,
         request_post: Optional[Callable[..., Any]] = None,
+        register_runner: Optional[Callable[[dict], dict]] = None,
     ):
         self.registry_path = str(registry_path)
         self.groups_path = str(groups_path)
@@ -382,6 +427,7 @@ class EngineControl:
         self.poll_interval_s = max(0.01, float(poll_interval_s))
         self.http_get = request_get or requests.get
         self.http_post = request_post or requests.post
+        self.register_runner = register_runner or _real_engine_register
         self.log = log
         self._lock = threading.RLock()
         self._running_groups: set[str] = set()
@@ -492,6 +538,81 @@ class EngineControl:
                 raise EngineControlError(
                     f"the live front rejected the new configuration: {err}", 503)
             return group
+
+    def registry_schema(self) -> dict:
+        """Installed service candidates and engine defaults for the registration UI."""
+        registry = self.load_registry()
+        by_unit = {rec["unit"]: rec["id"] for rec in registry.values()}
+        units = [{"unit": u, "registered_id": by_unit.get(u)}
+                 for u in _installed_service_units()]
+        return {
+            "ok": True,
+            "types": list(_SUPPORTED_TYPES),
+            "default_urls": {"vllm": "http://127.0.0.1:8001",
+                             "basalt": "http://127.0.0.1:8080"},
+            "units": units,
+        }
+
+    def update_registry(self, engine_id: str, body: Any) -> dict:
+        """Register or update an engine through the root-owned narrow helper.
+
+        Registration only expands the allow-list and metadata; it never starts
+        or stops a unit. Existing grouped engines keep their identity
+        (type/unit/url), and all groups are revalidated before writing.
+        """
+        if not isinstance(body, dict):
+            raise EngineControlError("registration body must be an object")
+        if body.get("id") not in (None, engine_id):
+            raise EngineControlError("engine id in the body must match the URL", 400)
+        payload = dict(body)
+        payload["id"] = engine_id
+        try:
+            import engine_registry as _registry
+            norm = _registry.validate_web_record(payload)
+        except ValueError as e:
+            raise EngineControlError(str(e), 400)
+        with self._lock:
+            registry = self.load_registry()
+            groups = self.load_groups()
+            member_gids = [gid for gid, group in groups.items()
+                           if any(m["engine_id"] == engine_id for m in group["members"])]
+            if any(gid in self._running_groups for gid in member_gids):
+                raise EngineControlError(
+                    f"cannot change registry while group {member_gids[0]} has a running action", 409)
+            prev = registry.get(engine_id)
+            if prev is not None and member_gids:
+                for field in ("type", "unit", "api_url"):
+                    if prev.get(field) != norm.get(field):
+                        raise EngineControlError(
+                            f"cannot change {field} of {engine_id}: it belongs to group {member_gids[0]}; "
+                            "remove it from the group first", 409)
+            candidate = dict(registry)
+            try:
+                candidate[engine_id] = _validate_engine(norm)
+                for gid in member_gids:
+                    normalise_group(gid, groups[gid], candidate)
+            except EngineControlError as e:
+                raise EngineControlError(f"registration would break a group: {e}", 400)
+            for other_id, other in registry.items():
+                if other_id == engine_id:
+                    continue
+                if other.get("unit") == norm.get("unit"):
+                    raise EngineControlError(
+                        f"unit {norm.get('unit')} is already registered as {other_id}", 409)
+                if other.get("api_url") == norm.get("api_url"):
+                    raise EngineControlError(
+                        f"URL {norm.get('api_url')} is already registered as {other_id}", 409)
+            helper_payload = {k: v for k, v in norm.items() if k != "api_url"}
+            helper_payload["url"] = norm["api_url"]
+            written = self.register_runner(helper_payload)
+            new_registry = self.load_registry()
+            self._write_front_configs(groups, new_registry)
+            for group in groups.values():
+                err = self._configure_running_front(group, new_registry)
+                if err:
+                    self.log.warning("registered %s but front config push failed for %s: %s",
+                                     engine_id, group["id"], err)
+            return written
 
     def add_member(self, group_id: str, engine_id: str, payload: Optional[dict] = None) -> dict:
         payload = dict(payload or {})
@@ -1404,6 +1525,21 @@ def engine_state_endpoint(authorization: Optional[str] = Header(default=None)) -
     return _require_control().state_payload()
 
 
+def engine_registry_schema_endpoint(authorization: Optional[str] = Header(default=None)) -> dict:
+    _require_ctx().check_bearer(authorization)
+    return _require_control().registry_schema()
+
+
+def engine_registry_put_endpoint(engine_id: str, body: dict,
+                                 authorization: Optional[str] = Header(default=None)) -> dict:
+    _require_ctx().check_bearer(authorization)
+    try:
+        engine = _require_control().update_registry(engine_id, body or {})
+        return {"ok": True, "engine": engine}
+    except Exception as e:
+        raise _err(e, 400)
+
+
 def group_upsert_endpoint(group_id: str, body: dict,
                            authorization: Optional[str] = Header(default=None)) -> dict:
     _require_ctx().check_bearer(authorization)
@@ -1473,6 +1609,8 @@ def initialize_front_configs() -> dict[str, str]:
 
 _ROUTES: tuple = (
     ("GET", "/engines/state", engine_state_endpoint),
+    ("GET", "/engines/registry/schema", engine_registry_schema_endpoint),
+    ("PUT", "/engines/registry/{engine_id}", engine_registry_put_endpoint),
     ("PUT", "/engines/groups/{group_id}", group_upsert_endpoint),
     ("PUT", "/engines/groups/{group_id}/members/{engine_id}", group_member_put_endpoint),
     ("DELETE", "/engines/groups/{group_id}/members/{engine_id}", group_member_delete_endpoint),

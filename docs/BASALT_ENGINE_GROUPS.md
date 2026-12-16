@@ -291,6 +291,38 @@ All three controls are disabled while another action is running. The group
 header shows the front address, GPU, drain and active engine; the stable alias
 is shown on each engine card rather than as an extra token in the status line.
 
+## Registering an engine from the UI
+
+An administrator can open **LLM Control → Engines → Register engine**. The form
+reads the installed systemd services and the supported engine types from the
+agent (read-only `GET /engines/registry/schema`), then sends the record through
+`PUT /api/agents/<agent>/engines/registry/<engine_id>`.
+
+Registration is deliberately not a generic root shell:
+
+- the agent invokes a root-owned helper copy of `engine_registry.py`
+  (`/usr/local/libexec/llm-engine-register.py register-stdin`) through one exact
+  sudoers rule; the helper takes one bounded JSON object on stdin and always
+  uses the fixed registry/sudoers paths and agent user;
+- only installed `.service` units, types `vllm` and `basalt`, loopback URLs and
+  valid model metadata are accepted; duplicate id/unit/URL conflicts and
+  unsupported fields are rejected;
+- the form requires stable API alias(es), actual model ID(s) and a native →
+  served model mapping; the mapping can be left empty to derive
+  `actual → first alias`;
+- registration only updates the allow-list and metadata. It never starts or
+  stops a unit and does not add the engine to a group. After saving, use
+  **Add registered engine** to put it into a group;
+- an engine already in a group cannot change its `type`, `unit` or `url` from
+  the UI while grouped; metadata updates are revalidated against every group
+  before writing;
+- `auth_file` is not accepted by the web helper. Use the local root CLI for that
+  special case.
+
+The root-owned helper and exact sudoers rule are installed by the agent
+installer; the agent-owned `/opt/llm-systems-agent/engine_registry.py` is not
+given a sudo rule, so the unprivileged agent cannot gain arbitrary root access.
+
 ## Engine-centric interface (the only operating mode)
 
 The original multi-host provider view and its Multi-host / Multi-engine

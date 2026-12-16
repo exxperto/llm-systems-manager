@@ -55,6 +55,16 @@
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       _data = await r.json();
       if (!_data.ok) throw new Error(_data.error || 'request failed');
+      if (window.DeploymentProfile && window.DeploymentProfile.singleHostEngine()) {
+        // Gateway, proxied third-party UIs, OpenClaw, telemetry and provider
+        // enrollment/download paths are not part of a single-host engine install.
+        const hidden = new Set(['gateway', 'proxies', 'openclaw', 'telemetry']);
+        _data.entries = (_data.entries || []).filter(e =>
+          !hidden.has(e.group)
+          && !String(e.path || '').includes('.agents.enrollment')
+          && e.path !== 'manager.model_meta.hf_token');
+        _data.groups = (_data.groups || []).filter(g => !hidden.has(g.key));
+      }
     } catch (e) {
       root.innerHTML = `<div class="card"><div class="card-b" style="color:var(--crit);">`
         + `Failed to load settings — ${esc(e && e.message || e)}</div></div>`;

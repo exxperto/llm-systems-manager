@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+import engine_registry
 from engine_groups import EngineControl, EngineControlError
 
 
@@ -330,3 +331,41 @@ def test_failed_front_restore_does_not_leave_front_draining(tmp_path):
     job = h.control.run_switch_sync("main", "basalt-main")
     assert job["phase"] == "rollback_failed"
     assert h.front.phase == "failed"
+
+
+def test_web_registration_uses_helper_writes_registry_and_validates_groups(tmp_path):
+    h = Harness(tmp_path)
+    h.make_group()
+    sudo = str(tmp_path / "engine-sudoers")
+
+    def runner(payload):
+        rec = engine_registry.write_registry(h.registry_path, sudo, "llmsys", payload)
+        return {**rec, "url": rec["api_url"]}
+
+    h.control.register_runner = runner
+    rec = h.control.update_registry("vllm-alt", {
+        "type": "vllm", "unit": "vllm-alt.service", "url": "http://127.0.0.1:8011",
+        "label": "vLLM alt", "models": ["swift-qwen4"],
+        "actual_models": ["swift-qwen4-alt"],
+        "model_map": {"swift-qwen4-alt": "swift-qwen4"},
+    })
+    assert rec["id"] == "vllm-alt"
+    assert any(r["id"] == "vllm-alt" for r in h.control.state_payload()["registry"])
+    # A new engine is not added to any group or started by registration.
+    assert all(m["engine_id"] != "vllm-alt" for m in h.control.load_groups()["main"]["members"])
+    assert ("start", "vllm-alt.service") not in h.calls
+
+    before = Path(h.registry_path).read_text(encoding="utf-8")
+    with pytest.raises(EngineControlError, match="would break a group"):
+        h.control.update_registry("basalt-main", {
+            "type": "basalt", "unit": "basalt-main.service", "url": "http://127.0.0.1:8080",
+            "models": ["other"], "actual_models": ["other-native"],
+            "model_map": {"other-native": "other"},
+        })
+    assert Path(h.registry_path).read_text(encoding="utf-8") == before
+    with pytest.raises(EngineControlError, match="cannot change unit"):
+        h.control.update_registry("basalt-main", {
+            "type": "basalt", "unit": "other.service", "url": "http://127.0.0.1:8080",
+            "models": ["swift-qwen4"], "actual_models": ["Qwen4-35B-A3B-NVFP4"],
+            "model_map": {"Qwen4-35B-A3B-NVFP4": "swift-qwen4"},
+        })

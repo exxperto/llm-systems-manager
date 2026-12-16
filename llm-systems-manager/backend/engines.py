@@ -185,6 +185,30 @@ def engine_overview_payload() -> dict:
     }
 
 
+def deployment_profile_payload() -> dict:
+    """Read-only product profile used to hide multi-host/legacy surfaces."""
+    import agent_registry  # type: ignore
+    try:
+        agents = (agent_registry.load_agents() or {}).get("agents") or {}
+    except Exception:
+        agents = {}
+    approved = [a for a in agents.values()
+                if isinstance(a, dict) and a.get("status") == "approved"]
+    overview = engine_overview_payload()
+    single_host = len(approved) <= 1
+    has_groups = bool(overview.get("groups"))
+    return {
+        "ok": True,
+        "single_host": single_host,
+        "engine_groups": has_groups,
+        "single_host_engine": bool(single_host and has_groups),
+        # The generic gateway cannot route grouped engines; Autopilot needs
+        # multiple eligible hosts/pools. Neither is offered in our profile.
+        "gateway_available": False,
+        "autopilot_available": False,
+    }
+
+
 def _agent(agent_id: str) -> Optional[dict]:
     try:
         import agent_registry  # type: ignore
@@ -241,6 +265,15 @@ def register_routes(app, ctx) -> None:
     def agent_engines(agent_id):
         return _guard(agent_id, "/engines/state")
 
+    @app.route("/api/agents/<agent_id>/engines/registry/schema", methods=["GET"])
+    def agent_engine_registry_schema(agent_id):
+        return _guard(agent_id, "/engines/registry/schema")
+
+    @app.route("/api/agents/<agent_id>/engines/registry/<engine_id>", methods=["PUT"])
+    def agent_engine_registry_put(agent_id, engine_id):
+        body = flask_request.get_json(silent=True) or {}
+        return _guard(agent_id, f"/engines/registry/{engine_id}", "PUT", body=body)
+
     @app.route("/api/agents/<agent_id>/engine-groups/<group_id>", methods=["PUT"])
     def agent_engine_group_put(agent_id, group_id):
         body = flask_request.get_json(silent=True) or {}
@@ -293,3 +326,7 @@ def register_routes(app, ctx) -> None:
     @app.route("/api/engine-overview", methods=["GET"])
     def engine_overview():
         return jsonify(engine_overview_payload())
+
+    @app.route("/api/deployment-profile", methods=["GET"])
+    def deployment_profile():
+        return jsonify(deployment_profile_payload())
