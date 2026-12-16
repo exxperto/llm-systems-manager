@@ -269,6 +269,28 @@ The translation only parses an inference body when it contains a mapped
 actual-model string. Bodies using the stable alias are passed through
 byte-for-byte.
 
+## Start, Stop and Restart
+
+In **LLM Control → Engines** every registered member has explicit controls:
+
+- **Start** is offered on a standby engine. It runs the normal coordinated
+  switch: drain requests, stop the currently active engine (if any), check
+  VRAM, start and warm the target, then activate it. Start is disabled on the
+  engine that is already active.
+- **Stop** is offered on the active engine. It drains requests, stops that
+  engine and leaves the group intentionally stopped: `/v1/models` and
+  inference return 503 and no fallback is started. The stop is persisted in
+  the front state and clears `last_committed`, so neither a front restart nor
+  an agent restart auto-starts the engine again. **Start** on any standby
+  engine brings the group back through the normal switch path.
+- **Restart** is offered on the active engine. It drains, stops, starts and
+  warms the same engine, then serves again. It is the same coordinator path as
+  a restart of the active engine in a switch.
+
+All three controls are disabled while another action is running. The group
+header shows the front address, GPU, drain and active engine; the stable alias
+is shown on each engine card rather than as an extra token in the status line.
+
 ## Operating modes: Multi-host vs Multi-engine
 
 The operating-mode switch lives in **Settings** (the gear icon at the top

@@ -4509,6 +4509,7 @@ _AUDIT_LABELS: dict[str, str] = {
     "model.cache-rm": "Removed a cached model",
     "tools.autotune": "Started an autotune run", "tools.vllm-bench": "Started a vLLM benchmark",
     "engine.switch": "Switched the active engine on a host",
+    "engine.stop": "Stopped the active engine on a host",
     "engine.group.save": "Saved an engine group on a host",
     "engine.member.add": "Added an engine to a host group",
     "engine.member.remove": "Removed an engine from a host group",
@@ -4652,6 +4653,8 @@ _AUDIT_ROUTES += [
 _AUDIT_ROUTES += [
     ("POST", re.compile(r"^/api/agents/(?P<t>[^/]+)/engine-groups/[^/]+/switch$"),
      "engine.switch", "agent.engine"),
+    ("POST", re.compile(r"^/api/agents/(?P<t>[^/]+)/engine-groups/[^/]+/stop$"),
+     "engine.stop", "agent.engine"),
     ("PUT", re.compile(r"^/api/agents/(?P<t>[^/]+)/engine-groups/[^/]+$"),
      "engine.group.save", "agent.engine"),
     ("PUT", re.compile(r"^/api/agents/(?P<t>[^/]+)/engine-groups/[^/]+/members/[^/]+$"),

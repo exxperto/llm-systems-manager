@@ -209,7 +209,7 @@ def engine_overview_payload() -> dict:
                 "last_committed": (state.get("last_committed") or {}).get(gid),
                 "running": gid in (state.get("running_groups") or []),
                 "job": ({k: running_job.get(k) for k in
-                         ("id", "status", "phase", "target_engine", "from_engine")}
+                         ("id", "kind", "status", "phase", "target_engine", "from_engine")}
                         if running_job else None),
                 "live": live,
                 "engines": engines,
@@ -307,6 +307,11 @@ def register_routes(app, ctx) -> None:
         return _guard(
             agent_id, f"/engines/groups/{group_id}/switch", "POST",
             body={"target_engine": target})
+
+    @app.route("/api/agents/<agent_id>/engine-groups/<group_id>/stop", methods=["POST"])
+    def agent_engine_group_stop(agent_id, group_id):
+        return _guard(
+            agent_id, f"/engines/groups/{group_id}/stop", "POST", body={})
 
     @app.route("/api/agents/<agent_id>/engine-groups/<group_id>/switches/<job_id>",
                methods=["GET"])

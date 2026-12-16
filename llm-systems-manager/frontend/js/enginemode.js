@@ -88,8 +88,13 @@
       if (g.job) {
         const target = targetEngine(g);
         cls = 'state-loading';
-        label = `Switching → ${target ? target.label : g.job.target_engine}`;
-        title = `Engine switch in progress on ${g.hostname} (${g.job.phase || g.job.status}).`;
+        if (g.job.kind === 'stop') {
+          label = 'Engines · stopping';
+          title = `Stopping the active engine on ${g.hostname} (${g.job.phase || g.job.status}).`;
+        } else {
+          label = `Switching → ${target ? target.label : g.job.target_engine}`;
+          title = `Engine switch in progress on ${g.hostname} (${g.job.phase || g.job.status}).`;
+        }
       } else if (g.phase === 'serving' && activeEngine(g)) {
         const e = activeEngine(g);
         cls = 'state-awake';
@@ -102,6 +107,9 @@
       } else if (g.phase === 'failed') {
         label = 'Engines · attention needed';
         title = g.last_error || 'The engine group has no serving engine.';
+      } else if (g.phase === 'stopped') {
+        label = 'Engines · stopped';
+        title = `${g.hostname} / ${g.group_id}: stopped by an operator; the public endpoint returns 503 until an engine is started.`;
       } else {
         label = 'Engines · standby';
         title = `${g.hostname} / ${g.group_id}: no active engine.`;
@@ -117,6 +125,7 @@
     const switching = !!(g.job && g.job.target_engine === e.id);
     let state = 'standby';
     if (switching) state = 'loading';
+    else if (active && g.job && g.job.kind === 'stop') state = 'stopping';
     else if (active) state = g.phase === 'serving' ? 'active' : 'selected';
     const models = (e.actual_models || []).length
       ? e.actual_models.join(' · ')
@@ -131,15 +140,19 @@
   function groupHeroHtml(g) {
     const e = activeEngine(g);
     const activeLabel = e ? e.label : (g.active_engine || 'none');
-    const activeModel = e ? modelName(g) : (g.public_models || [])[0] || 'none';
+    const activeModel = e ? modelName(g) : 'No active engine';
     const actual = e ? (e.actual_models || []) : [];
     let jobLine = '';
     if (g.job) {
       const target = targetEngine(g);
-      jobLine = `<div class="engine-hero-status switching">${esc(g.job.phase || 'switching')} → ${esc(target ? target.label : g.job.target_engine)}
-        ${g.inflight ? ` · waiting for ${esc(g.inflight)} request(s)` : ''}</div>`;
+      jobLine = g.job.kind === 'stop'
+        ? `<div class="engine-hero-status switching">stopping ${esc(activeLabel)}${g.inflight ? ` · waiting for ${esc(g.inflight)} request(s)` : ''}</div>`
+        : `<div class="engine-hero-status switching">${esc(g.job.phase || 'switching')} → ${esc(target ? target.label : g.job.target_engine)}
+          ${g.inflight ? ` · waiting for ${esc(g.inflight)} request(s)` : ''}</div>`;
     } else if (g.phase === 'failed') {
       jobLine = `<div class="engine-hero-status error">${esc(g.last_error || 'No engine is serving this group')}</div>`;
+    } else if (g.phase === 'stopped') {
+      jobLine = '<div class="engine-hero-status switching">Stopped by an operator · the public endpoint returns 503 until an engine is started</div>';
     } else if (g.phase === 'serving') {
       jobLine = `<div class="engine-hero-status">Stable endpoint is serving this engine${g.inflight ? ` · ${esc(g.inflight)} in flight` : ''}</div>`;
     } else {
@@ -147,9 +160,9 @@
     }
     const modelChips = actual.length
       ? actual.map(m => `<span class="engine-model-chip">${esc(m)}</span>`).join('')
-      : '<span class="engine-model-chip alias">native model metadata not set</span>';
-    const aliasChips = (g.public_models || []).map(a =>
-      `<span class="engine-model-chip alias">${esc(a)} <small>stable alias</small></span>`).join('');
+      : (e ? '<span class="engine-model-chip alias">native model metadata not set</span>' : '');
+    const aliasChips = e ? (g.public_models || []).map(a =>
+      `<span class="engine-model-chip alias">${esc(a)} <small>stable alias</small></span>`).join('') : '';
     const members = (g.engines || []).map(en => engineMemberHtml(g, en)).join('');
     const live = g.live || {};
     const liveBits = [];
@@ -165,7 +178,9 @@
           <span class="engine-type-tag">${esc(e && e.type ? e.type : 'engine')}</span>
           <span class="engine-hero-title">${esc(activeModel)}</span>
         </div>
-        <div class="engine-hero-sub">Requests are answered by <b>${esc(activeLabel)}</b>. The stable alias remains accepted for clients that already use it.</div>
+        <div class="engine-hero-sub">${e
+          ? `Requests are answered by <b>${esc(activeLabel)}</b>. The stable alias remains accepted for clients that already use it.`
+          : 'The stable endpoint is not serving. Start an engine from Engines to make this endpoint answer again.'}</div>
         <div class="engine-model-chips">${modelChips}${aliasChips}</div>
         ${liveLine}
         ${jobLine}

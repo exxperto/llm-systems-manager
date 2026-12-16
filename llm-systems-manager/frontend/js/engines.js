@@ -141,6 +141,7 @@
       const phase = f.phase || 'unavailable';
       const phaseLabel = phase === 'serving' ? 'serving' :
         phase === 'draining' ? 'draining active requests' :
+        phase === 'stopped' ? 'stopped' :
         phase === 'failed' ? 'failed' : 'front unavailable';
       const members = g.members || [];
       html += `
@@ -148,7 +149,7 @@
           <div style="display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;">
             <b>${esc(g.id)}</b>
             <span class="mc-pill ${phase === 'serving' ? 'p-active' : 'p-unloaded'}">${esc(phaseLabel)}</span>
-            <span class="sub">front ${esc(g.public_listen)} → <code>${esc(g.public_models.join(', '))}</code></span>
+            <span class="sub">front ${esc(g.public_listen)}</span>
             <span class="sub">GPU ${g.gpu == null ? 'any' : esc(g.gpu)} · drain ${esc(g.drain_timeout_s)}s</span>
             <span class="sub" style="margin-left:auto;">active: <b>${esc(active ? engineLabel(byId[active]) : 'none')}</b> · inflight ${esc(f.inflight == null ? '?' : f.inflight)}</span>
           </div>
@@ -169,10 +170,19 @@
                   <div class="sub" style="margin-top:5px;">${esc(r.unit)} · ${esc(r.api_url)}</div>
                   <div class="sub" style="margin-top:4px;">model: ${esc((r.actual_models || []).join(', ') || 'native model metadata not set')}</div>
                   <div class="sub" style="margin-top:4px;">API alias: ${esc((m.required_models || []).join(', '))} · min free VRAM ${esc(m.min_free_vram_mib || 0)} MiB</div>
-                  <div class="llm-toolbar" style="margin-top:10px;">
-                    ${isActive
-                      ? `<button class="mcbtn mcbtn-ghost mcbtn-sm" onclick="enginesSwitch('${esc(g.id).replace(/'/g, '')}','${esc(m.engine_id).replace(/'/g, '')}')" ${running ? 'disabled' : ''}>Restart active</button>`
-                      : `<button class="mcbtn mcbtn-primary mcbtn-sm" onclick="enginesSwitch('${esc(g.id).replace(/'/g, '')}','${esc(m.engine_id).replace(/'/g, '')}')" ${running ? 'disabled' : ''}>Switch to this engine</button>`}
+                  <div class="llm-toolbar" style="margin-top:10px;gap:6px;flex-wrap:wrap;">
+                    <button class="mcbtn ${isActive ? 'mcbtn-ghost' : 'mcbtn-primary'} mcbtn-sm"
+                      onclick="enginesStart('${esc(g.id).replace(/'/g, '')}','${esc(m.engine_id).replace(/'/g, '')}')"
+                      ${isActive || running ? 'disabled' : ''}
+                      title="${isActive ? 'This engine is already active' : 'Stop the current engine if needed, then start and warm this one'}">▶ Start</button>
+                    <button class="mcbtn mcbtn-ghost mcbtn-sm"
+                      onclick="enginesStop('${esc(g.id).replace(/'/g, '')}')"
+                      ${!isActive || running ? 'disabled' : ''}
+                      title="${isActive ? 'Drain requests and stop this engine; the public endpoint will return 503' : 'Only the active engine can be stopped'}">■ Stop</button>
+                    <button class="mcbtn mcbtn-ghost mcbtn-sm"
+                      onclick="enginesRestart('${esc(g.id).replace(/'/g, '')}','${esc(m.engine_id).replace(/'/g, '')}')"
+                      ${!isActive || running ? 'disabled' : ''}
+                      title="${isActive ? 'Drain, stop, start and warm this engine again' : 'Only the active engine can be restarted'}">↻ Restart</button>
                     ${canRemove ? `<button class="mcbtn mcbtn-ghost mcbtn-sm" onclick="enginesRemoveMember('${esc(g.id).replace(/'/g, '')}','${esc(m.engine_id).replace(/'/g, '')}')">Remove</button>` : ''}
                   </div>
                 </div>`;
@@ -189,7 +199,9 @@
           </div>
           ${jobs.length ? `
             <div class="sub" style="margin-top:10px;">
-              Last switch: <b>${esc(jobs[0].status)}</b> · ${esc(jobs[0].phase)} · ${esc(engineLabel(byId[jobs[0].from_engine])) } → ${esc(engineLabel(byId[jobs[0].target_engine]))}
+              Last action: <b>${esc(jobs[0].status)}</b> · ${esc(jobs[0].phase)} · ${jobs[0].kind === 'stop'
+                ? `stopped ${esc(engineLabel(byId[jobs[0].from_engine]))}`
+                : `${esc(engineLabel(byId[jobs[0].from_engine]))} → ${esc(engineLabel(byId[jobs[0].target_engine]))}`}
               ${jobs[0].error ? `<span style="color:var(--crit);"> · ${esc(jobs[0].error)}</span>` : ''}
               ${jobs[0].rollback_error ? `<span style="color:var(--crit);"> · rollback: ${esc(jobs[0].rollback_error)}</span>` : ''}
               <span class="sub">(${esc(jobs[0].id)})</span>
@@ -238,26 +250,61 @@
     } catch (e) { setStatus('Remove engine failed: ' + e.message, true); }
   }
 
-  async function switchEngine(groupId, target) {
+  async function switchEngine(groupId, target, intent) {
     const d = S.data || {};
     const byId = Object.fromEntries((d.registry || []).map(r => [r.id, r]));
     const front = (d.fronts || {})[groupId] || {};
-    const same = front.active_engine === target;
+    const mode = intent || 'switch';
+    const isRestart = mode === 'restart';
+    const isStart = mode === 'start';
+    const hasOtherActive = !!front.active_engine && front.active_engine !== target;
+    const title = isRestart ? 'Restart the active engine?' :
+      isStart ? 'Start this engine?' : 'Switch the active engine?';
+    const confirmLabel = isRestart ? 'Restart' : isStart ? 'Start' : 'Switch';
+    const bodyHtml = isRestart
+      ? `Requests already running are allowed to finish; new requests receive 503 until the engine is ready. ` +
+        `The active engine is drained, stopped, started again and warmed. Clients keep the same URL and stable alias, while /v1/models shows the real model list.`
+      : isStart
+        ? `Requests already running are allowed to finish; new requests receive 503 while the target starts. ` +
+          (hasOtherActive ? `The current active engine is drained and stopped first. ` : '') +
+          `Starting ${esc(engineLabel(byId[target]))} brings it up behind the stable endpoint; clients keep the same URL and alias, while /v1/models shows the real model list.`
+        : `Requests already running are allowed to finish; new requests receive 503 until the engine is ready. ` +
+          `On one GPU this includes stopping the current engine and loading ${esc(engineLabel(byId[target]))}; clients keep the same URL and stable alias, while /v1/models will show the real model list of the new engine.`;
     const yes = (typeof _themedConfirm === 'function')
       ? await _themedConfirm({
-          title: same ? 'Restart the active engine?' : 'Switch the active engine?',
-          bodyHtml: `Requests already running are allowed to finish; new requests receive 503 until the engine is ready. ` +
-            `On one GPU this includes stopping the current engine and loading ${esc(engineLabel(byId[target]))}; clients keep the same URL and stable alias, while /v1/models will show the real model list of the new engine.`,
-          confirmLabel: same ? 'Restart' : 'Switch', cancelLabel: 'Cancel',
+          title, bodyHtml, confirmLabel, cancelLabel: 'Cancel',
         })
-      : window.confirm((same ? 'Restart' : 'Switch') + ' the active engine? Existing requests drain; new requests get 503 while the engine is switched.');
+      : window.confirm(confirmLabel + ' the engine? Existing requests drain; new requests get 503 while the engine starts.');
     if (!yes) return;
-    setStatus('Starting switch…');
+    setStatus(isRestart ? 'Restarting engine…' : isStart ? 'Starting engine…' : 'Starting switch…');
     try {
       await api(`/api/agents/${encodeURIComponent(S.hostId)}/engine-groups/${encodeURIComponent(groupId)}/switch`,
         jsonOptions('POST', { target_engine: target }));
       await loadForHost(S.hostId);
-    } catch (e) { setStatus('Switch refused: ' + e.message, true); }
+    } catch (e) { setStatus((isRestart ? 'Restart' : isStart ? 'Start' : 'Switch') + ' refused: ' + e.message, true); }
+  }
+
+  async function stopEngine(groupId) {
+    const d = S.data || {};
+    const byId = Object.fromEntries((d.registry || []).map(r => [r.id, r]));
+    const front = (d.fronts || {})[groupId] || {};
+    const label = engineLabel(byId[front.active_engine]);
+    if (!front.active_engine) { setStatus('There is no active engine to stop', true); return; }
+    const yes = (typeof _themedConfirm === 'function')
+      ? await _themedConfirm({
+          title: 'Stop the active engine?',
+          bodyHtml: `Requests already running are allowed to finish. New requests receive 503 once ${esc(label)} is stopped. ` +
+            `No other engine will be started automatically; use Start to bring one up again.`,
+          confirmLabel: 'Stop', cancelLabel: 'Cancel',
+        })
+      : window.confirm(`Stop ${label}? Existing requests drain; new requests get 503; no fallback starts automatically.`);
+    if (!yes) return;
+    setStatus('Stopping engine…');
+    try {
+      await api(`/api/agents/${encodeURIComponent(S.hostId)}/engine-groups/${encodeURIComponent(groupId)}/stop`,
+        jsonOptions('POST', {}));
+      await loadForHost(S.hostId);
+    } catch (e) { setStatus('Stop refused: ' + e.message, true); }
   }
 
   window.enginesEnter = function () {
@@ -270,4 +317,7 @@
   window.enginesAddMember = addMember;
   window.enginesRemoveMember = removeMember;
   window.enginesSwitch = switchEngine;
+  window.enginesStart = (groupId, target) => switchEngine(groupId, target, 'start');
+  window.enginesRestart = (groupId, target) => switchEngine(groupId, target, 'restart');
+  window.enginesStop = stopEngine;
 })();

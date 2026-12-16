@@ -649,11 +649,12 @@ class EngineControl:
             job = self._state["jobs"].get(job_id)
             return json.loads(json.dumps(job)) if job else None
 
-    def _new_job(self, group_id: str, target_engine: str, from_engine: Optional[str]) -> dict:
+    def _new_job(self, group_id: str, target_engine: Optional[str], from_engine: Optional[str],
+                 kind: str = "switch") -> dict:
         now = time.time()
         job = {
             "id": f"sw-{time.strftime('%Y%m%d%H%M%S', time.gmtime(now))}-{secrets.token_hex(3)}",
-            "group": group_id, "target_engine": target_engine,
+            "kind": kind, "group": group_id, "target_engine": target_engine,
             "from_engine": from_engine, "status": "running", "phase": "created",
             "error": None, "rollback_error": None, "created_at": now, "updated_at": now,
             "events": [],
@@ -722,20 +723,72 @@ class EngineControl:
         self._run_switch(job["id"])
         return self.get_job(job["id"]) or job
 
+    def stop_group(self, group_id: str) -> dict:
+        """Stop the active engine and leave the group intentionally stopped."""
+        with self._lock:
+            group = self.load_groups().get(group_id)
+            if group is None:
+                raise EngineControlError(f"unknown group: {group_id}", 404)
+            if group_id in self._running_groups:
+                raise EngineControlError(f"an engine action is already running for group {group_id}", 409)
+            sock = self._front_paths(group_id)[1]
+            try:
+                front = self.front_client_factory(sock).request({"cmd": "status"})
+            except Exception as e:
+                raise EngineControlError(f"engine front is unavailable: {e}", 503)
+            old = front.get("active_engine")
+            if old is None or not any(m["engine_id"] == old for m in group["members"]):
+                raise EngineControlError(f"group {group_id} has no active engine to stop", 409)
+            job = self._new_job(group_id, None, old, kind="stop")
+            self._running_groups.add(group_id)
+        t = threading.Thread(target=self._run_job_thread, args=(job["id"],),
+                             name=f"engine-stop-{group_id}", daemon=True)
+        t.start()
+        return job
+
+    def run_stop_sync(self, group_id: str) -> dict:
+        """Stop in the caller's thread (tests and one-shot tooling)."""
+        with self._lock:
+            group = self.load_groups().get(group_id)
+            if group is None:
+                raise EngineControlError(f"unknown group: {group_id}", 404)
+            if group_id in self._running_groups:
+                raise EngineControlError(f"an engine action is already running for group {group_id}", 409)
+            sock = self._front_paths(group_id)[1]
+            try:
+                front = self.front_client_factory(sock).request({"cmd": "status"})
+            except Exception as e:
+                raise EngineControlError(f"engine front is unavailable: {e}", 503)
+            old = front.get("active_engine")
+            if old is None or not any(m["engine_id"] == old for m in group["members"]):
+                raise EngineControlError(f"group {group_id} has no active engine to stop", 409)
+            job = self._new_job(group_id, None, old, kind="stop")
+            self._running_groups.add(group_id)
+        self._run_stop(job["id"])
+        return self.get_job(job["id"]) or job
+
     def _run_job_thread(self, job_id: str) -> None:
         try:
-            self._run_switch(job_id)
+            job = self.get_job(job_id) or {}
+            if job.get("kind") == "stop":
+                self._run_stop(job_id)
+            else:
+                self._run_switch(job_id)
         except Exception as e:  # last-resort guard: never lose the lock
-            self.log.exception("unhandled engine switch error")
+            self.log.exception("unhandled engine action error")
             job = self.get_job(job_id)
             if job:
                 try:
                     _cfg, sock = self._front_paths(job["group"])
-                    self.front_client_factory(sock).request({"cmd": "abort"})
+                    cmd = "fail" if job.get("kind") == "stop" else "abort"
+                    message = {"cmd": cmd}
+                    if cmd == "fail":
+                        message["error"] = f"unhandled stop error: {e}"
+                    self.front_client_factory(sock).request(message)
                 except Exception:
                     pass
             try:
-                self._finish_failed(job_id, f"unhandled switch error: {e}")
+                self._finish_failed(job_id, f"unhandled engine action error: {e}")
             except Exception:
                 pass
 
@@ -769,6 +822,21 @@ class EngineControl:
             job["updated_at"] = time.time()
             job.setdefault("events", []).append(
                 {"phase": "committed", "ts": job["updated_at"]})
+            self._state["jobs"][job_id] = job
+            self._running_groups.discard(job.get("group"))
+            self._persist_state()
+
+    def _finish_stopped(self, job_id: str) -> None:
+        with self._lock:
+            job = self._state["jobs"].get(job_id)
+            if not job:
+                return
+            job["status"] = "succeeded"
+            job["phase"] = "stopped"
+            job["error"] = None
+            job["updated_at"] = time.time()
+            job.setdefault("events", []).append(
+                {"phase": "stopped", "ts": job["updated_at"]})
             self._state["jobs"][job_id] = job
             self._running_groups.discard(job.get("group"))
             self._persist_state()
@@ -993,6 +1061,67 @@ class EngineControl:
             self._persist_state()
         self._finish_ok(job_id)
 
+    def _run_stop(self, job_id: str) -> None:
+        """Drain requests, stop the active engine and persist a deliberate stop."""
+        job = self._job_for(job_id)
+        gid = job["group"]
+        registry = self.load_registry()
+        group = self.load_groups().get(gid)
+        if group is None:
+            self._finish_failed(job_id, f"group disappeared: {gid}")
+            return
+        _config_path, sock = self._front_paths(gid)
+        front = self.front_client_factory(sock)
+        try:
+            status = front.request({"cmd": "status"})
+        except Exception as e:
+            self._finish_failed(job_id, f"front is unavailable: {e}")
+            return
+        old_id = status.get("active_engine")
+        if old_id != job.get("from_engine") or old_id is None:
+            self._finish_failed(job_id, "active engine changed before the stop started")
+            return
+        old = registry.get(old_id)
+        old_member = next((m for m in group["members"] if m["engine_id"] == old_id), None)
+        if old is None or old_member is None:
+            self._finish_failed(job_id, f"active engine {old_id} is no longer registered")
+            return
+        try:
+            front.request({"cmd": "begin_switch", "expected_active": old_id,
+                           "switch_id": job_id})
+        except Exception as e:
+            self._finish_failed(job_id, f"could not drain the active engine: {e}")
+            return
+        self._set_phase(job, "draining")
+        drained, remaining = self._wait_inflight_zero(front, float(group["drain_timeout_s"]))
+        if not drained:
+            try:
+                front.request({"cmd": "abort"})
+            except Exception as e:
+                self._finish_failed(job_id, f"drain timeout; front rollback failed: {e}")
+                return
+            self._finish_failed(
+                job_id, f"active requests did not finish within the drain timeout ({remaining} left)",
+                phase="drain_timeout")
+            return
+        self._set_phase(job, "stopping_old", engine=old_id)
+        ok, err = self._stop_and_wait(old, float(group["stop_timeout_s"]))
+        if not ok:
+            self._release_front(front, old_id, job_id,
+                                f"stopping {old_id} failed: {err}",
+                                old=old, old_member=old_member)
+            return
+        try:
+            front.request({"cmd": "stop"})
+        except Exception as e:
+            self._front_fail_best_effort(front, f"stopped {old_id}, but the front did not record it: {e}")
+            self._finish_failed(job_id, f"{old_id} was stopped, but the front did not record the stop: {e}")
+            return
+        with self._lock:
+            self._state.setdefault("last_committed", {}).pop(gid, None)
+            self._persist_state()
+        self._finish_stopped(job_id)
+
     def _front_fail_best_effort(self, front, error: str) -> None:
         try:
             front.request({"cmd": "fail", "error": error})
@@ -1150,6 +1279,7 @@ class EngineControl:
                 status = front_c.request({"cmd": "status"})
                 member_ids = {m["engine_id"] for m in group["members"]}
                 active_front = status.get("active_engine")
+                was_stopped = status.get("phase") == "stopped"
                 if (status.get("phase") == "serving" and active_front in member_ids):
                     engine = registry.get(active_front)
                     if engine and self.unit_active_fn(engine["unit"]) is True:
@@ -1184,6 +1314,9 @@ class EngineControl:
                     self.log.warning(cleanup_error)
                     continue
                 if not needs_restore:
+                    if was_stopped:
+                        # A deliberate Stop must survive an agent/front restart.
+                        continue
                     self._front_fail_best_effort(front_c, "no last committed engine to restore")
                     continue
                 started.append(self.start_switch(gid, target))
@@ -1320,6 +1453,16 @@ def group_job_endpoint(job_id: str,
     return {"ok": True, "job": job}
 
 
+def group_stop_endpoint(group_id: str,
+                        authorization: Optional[str] = Header(default=None)) -> dict:
+    _require_ctx().check_bearer(authorization)
+    try:
+        job = _require_control().stop_group(group_id)
+        return {"ok": True, "job": job}
+    except Exception as e:
+        raise _err(e, 400)
+
+
 def restore_on_start() -> list[dict]:
     return _require_control().restore_on_start()
 
@@ -1334,6 +1477,7 @@ _ROUTES: tuple = (
     ("PUT", "/engines/groups/{group_id}/members/{engine_id}", group_member_put_endpoint),
     ("DELETE", "/engines/groups/{group_id}/members/{engine_id}", group_member_delete_endpoint),
     ("POST", "/engines/groups/{group_id}/switch", group_switch_endpoint),
+    ("POST", "/engines/groups/{group_id}/stop", group_stop_endpoint),
     ("GET", "/engines/jobs/{job_id}", group_job_endpoint),
 )
 

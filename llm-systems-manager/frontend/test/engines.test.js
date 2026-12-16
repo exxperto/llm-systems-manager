@@ -49,6 +49,7 @@ describe('Engines UI', () => {
       }
       if (url === '/api/agents/a/engines') return jsonResponse(state);
       if (url.includes('/engine-groups/main/switch')) return jsonResponse({ ok: true, job: { id: 'j1' } });
+      if (url.includes('/engine-groups/main/stop')) return jsonResponse({ ok: true, job: { id: 'j2' } });
       throw new Error('unexpected fetch ' + url);
     });
     evalGlobal(src);
@@ -56,20 +57,23 @@ describe('Engines UI', () => {
 
   test('renders registered engines and active/standby state', async () => {
     window.enginesEnter();
-    for (let i = 0; i < 10 && !document.getElementById('enginesRoot').textContent.includes('Switch'); i++) {
+    for (let i = 0; i < 10 && !document.getElementById('enginesRoot').textContent.includes('Start'); i++) {
       await new Promise(r => setTimeout(r, 0));
     }
     const text = document.getElementById('enginesRoot').textContent;
     expect(text).toContain('vLLM');
     expect(text).toContain('Basalt');
     expect(text).toContain('Active');
-    expect(text).toContain('Switch to this engine');
+    expect(text).toContain('▶ Start');
+    expect(text).toContain('■ Stop');
+    expect(text).toContain('↻ Restart');
+    expect(text).not.toContain('front 0.0.0.0:8000 →');
     expect(text).toContain('swift-qwen4');
   });
 
   test('switch sends the agent API request for the chosen target', async () => {
     window.enginesEnter();
-    for (let i = 0; i < 10 && !document.getElementById('enginesRoot').textContent.includes('Switch'); i++) {
+    for (let i = 0; i < 10 && !document.getElementById('enginesRoot').textContent.includes('Start'); i++) {
       await new Promise(r => setTimeout(r, 0));
     }
     await window.enginesSwitch('main', 'basalt-main');
@@ -78,5 +82,17 @@ describe('Engines UI', () => {
     expect(switchCall.url).toBe('/api/agents/a/engine-groups/main/switch');
     expect(switchCall.opts.method).toBe('POST');
     expect(JSON.parse(switchCall.opts.body)).toEqual({ target_engine: 'basalt-main' });
+  });
+
+  test('stop sends the stop request for the active group', async () => {
+    window.enginesEnter();
+    for (let i = 0; i < 10 && !document.getElementById('enginesRoot').textContent.includes('Start'); i++) {
+      await new Promise(r => setTimeout(r, 0));
+    }
+    await window.enginesStop('main');
+    const call = calls.find(c => c.url.includes('/engine-groups/main/stop'));
+    expect(call).toBeTruthy();
+    expect(call.url).toBe('/api/agents/a/engine-groups/main/stop');
+    expect(call.opts.method).toBe('POST');
   });
 });

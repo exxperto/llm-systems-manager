@@ -194,31 +194,43 @@ class FrontState:
         self.public_models = [str(x) for x in (config.get("public_models") or []) if x]
         self.retry_after_s = max(1, int(config.get("retry_after_s") or 5))
         self.state_file = str(config.get("state_file") or "")
-        self.active: Optional[str] = self._persisted_active()
+        saved_active, has_state, saved_stopped = self._persisted_state()
+        self.active: Optional[str] = saved_active
+        self.stopped = False
         if self.active not in self.upstreams:
             self.active = None
-        if self.active is None:
+        if not has_state:
             initial = config.get("active_engine")
             self.active = initial if initial in self.upstreams else None
-        self.phase = "serving" if self.active else "failed"
-        self.last_error = None if self.active else "no active engine"
+        if self.active:
+            self.phase = "serving"
+        elif has_state and saved_stopped:
+            self.phase = "stopped"
+            self.stopped = True
+        else:
+            self.phase = "failed"
+        self.last_error = None if self.active else (
+            "stopped by operator" if self.stopped else "no active engine")
         self.inflight = 0
         self.switch_id: Optional[str] = None
 
-    def _persisted_active(self) -> Optional[str]:
+    def _persisted_state(self) -> tuple[Optional[str], bool, bool]:
         if not self.state_file:
-            return None
+            return None, False, False
         try:
             data = json.loads(Path(self.state_file).read_text(encoding="utf-8"))
-            return data.get("active_engine")
+            if not isinstance(data, dict):
+                return None, False, False
+            return data.get("active_engine"), True, bool(data.get("stopped"))
         except (OSError, ValueError, AttributeError):
-            return None
+            return None, False, False
 
     def status(self) -> dict:
         return {
             "ok": True, "phase": self.phase, "active_engine": self.active,
             "inflight": self.inflight, "last_error": self.last_error,
-            "switch_id": self.switch_id, "upstreams": sorted(self.upstreams),
+            "switch_id": self.switch_id, "stopped": self.stopped,
+            "upstreams": sorted(self.upstreams),
         }
 
     def acquire(self) -> Optional[str]:
@@ -260,7 +272,7 @@ class FrontState:
     def begin_switch(self, expected_active: Optional[str], switch_id: Optional[str]) -> None:
         if self.phase == "draining":
             raise ControlConflict("a switch is already draining requests")
-        if self.phase not in ("serving", "failed"):
+        if self.phase not in ("serving", "failed", "stopped"):
             raise ControlConflict(f"cannot begin a switch from phase {self.phase}")
         if expected_active != self.active:
             raise ControlConflict(
@@ -274,19 +286,37 @@ class FrontState:
             raise ControlConflict(f"unknown engine: {engine}")
         self.active = engine
         self.phase = "serving"
+        self.stopped = False
         self.last_error = None
         self.switch_id = None
-        _atomic_json(self.state_file, {"active_engine": engine})
+        _atomic_json(self.state_file, {"active_engine": engine, "stopped": False})
 
     def abort(self) -> None:
-        self.phase = "serving" if self.active in self.upstreams else "failed"
-        self.last_error = None if self.phase == "serving" else "no active engine"
+        if self.active in self.upstreams:
+            self.phase = "serving"
+            self.stopped = False
+        elif self.stopped:
+            self.phase = "stopped"
+        else:
+            self.phase = "failed"
+        self.last_error = None if self.phase == "serving" else (
+            "stopped by operator" if self.phase == "stopped" else "no active engine")
         self.switch_id = None
 
     def fail(self, message: str) -> None:
         self.phase = "failed"
+        self.stopped = False
         self.last_error = str(message or "switch failed")
         self.switch_id = None
+
+    def stop(self) -> None:
+        """Stop serving without selecting a fallback. Start uses begin_switch."""
+        self.active = None
+        self.stopped = True
+        self.phase = "stopped"
+        self.last_error = None
+        self.switch_id = None
+        _atomic_json(self.state_file, {"active_engine": None, "stopped": True})
 
     def configure(self, payload: dict) -> None:
         upstreams = payload.get("upstreams")
@@ -316,6 +346,7 @@ class FrontState:
             self.public_models = [str(x) for x in payload["public_models"] if x]
         if self.active not in self.upstreams:
             self.active = None
+            self.stopped = False
             if self.phase == "serving":
                 self.phase = "failed"
                 self.last_error = "active engine is no longer configured"
@@ -365,6 +396,9 @@ async def _control_call(state: FrontState, message: dict) -> dict:
             return state.status()
         if cmd == "fail":
             state.fail(str(message.get("error") or "switch failed"))
+            return state.status()
+        if cmd == "stop":
+            state.stop()
             return state.status()
         if cmd == "configure":
             state.configure(message)

@@ -55,6 +55,11 @@ class FakeFront:
             self.phase = "failed"
             self.last_error = payload.get("error")
             return {"ok": True}
+        if cmd == "stop":
+            self.active = None
+            self.phase = "stopped"
+            self.last_error = None
+            return {"ok": True}
         if cmd == "configure":
             if isinstance(payload.get("upstreams"), dict):
                 self.upstreams = set(payload["upstreams"])
@@ -168,6 +173,47 @@ def test_drain_timeout_leaves_old_engine_serving(tmp_path):
     assert h.front.active == "vllm-main"
     assert h.front.phase == "serving"
     assert h.calls == []
+
+
+def test_stop_drains_and_stops_without_starting_fallback_then_start_works(tmp_path):
+    h = Harness(tmp_path)
+    h.make_group()
+    stopped = h.control.run_stop_sync("main")
+    assert stopped["kind"] == "stop"
+    assert stopped["status"] == "succeeded"
+    assert stopped["phase"] == "stopped"
+    assert h.front.phase == "stopped" and h.front.active is None
+    assert h.units["vllm-main.service"] is False
+    assert h.calls == [("stop", "vllm-main.service")]
+    assert "main" not in h.control._state.get("last_committed", {})
+
+    # The same start path recovers from an operator stop.
+    started = h.control.run_switch_sync("main", "basalt-main")
+    assert started["status"] == "succeeded"
+    assert h.front.active == "basalt-main" and h.front.phase == "serving"
+    assert h.control._state["last_committed"]["main"] == "basalt-main"
+
+
+def test_stop_drain_timeout_leaves_active_engine_serving(tmp_path):
+    h = Harness(tmp_path, inflight=2)
+    h.make_group()
+    job = h.control.run_stop_sync("main")
+    assert job["status"] == "failed" and job["phase"] == "drain_timeout"
+    assert h.front.active == "vllm-main"
+    assert h.front.phase == "serving"
+    assert h.calls == []
+
+
+def test_restore_preserves_deliberate_stop(tmp_path):
+    h = Harness(tmp_path)
+    h.make_group()
+    h.control.run_stop_sync("main")
+    h.control.start_switch = lambda *a, **k: (_ for _ in ()).throw(
+        AssertionError("stopped group must not autostart"))
+    assert h.control.restore_on_start() == []
+    assert h.front.phase == "stopped"
+    assert h.front.active is None
+    assert not any(h.units.values())
 
 
 def test_start_failure_rolls_back_to_old_engine(tmp_path):

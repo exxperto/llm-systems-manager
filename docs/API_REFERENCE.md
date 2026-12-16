@@ -2390,8 +2390,20 @@ Phases: `created`, `draining`, `stopping_old`, `waiting_vram`,
 
 ### `GET /api/agents/<agent_id>/engine-groups/<group>/switches/<job_id>`
 
-Returns `{ok, job}` with `status`, `phase`, `from_engine`, `target_engine`,
-`error`, `rollback_error` and `events`. The job group must match the URL.
+Returns `{ok, job}` with `kind` (`switch` or `stop`), `status`, `phase`,
+`from_engine`, `target_engine`, `error`, `rollback_error` and `events`. The
+job group must match the URL.
+
+### `POST /api/agents/<agent_id>/engine-groups/<group>/stop`
+
+**Access:** [Admin]. Starts a stop job for the active engine of the group.
+The agent drains requests, stops the active engine and persists an intentional
+stopped state; no fallback is started. Returns `{"ok":true,"job":{...}}` with
+`kind: "stop"`; poll the same job endpoint via
+`/api/agents/<agent_id>/engine-groups/<group>/switches/<job_id>`. After a
+successful stop the front phase is `stopped`, `/v1` returns 503 and
+`last_committed` no longer contains the group, so Start is required to bring
+an engine back. Audited as `engine.stop`.
 
 The local front is independent of the manager and exposes no public control
 API. Its private Unix socket is for the agent only. See

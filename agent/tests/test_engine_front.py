@@ -52,6 +52,34 @@ def test_state_public_key_auth_and_upstream_auth_override():
     assert not state.authorized(None)
 
 
+def test_operator_stop_survives_restart_and_allows_start(tmp_path):
+    state_file = tmp_path / "state.json"
+    cfg = {
+        "upstreams": {"a": "http://127.0.0.1:1", "b": "http://127.0.0.1:2"},
+        "active_engine": "a",
+        "state_file": str(state_file),
+    }
+    state = FrontState(cfg)
+    assert state.status()["phase"] == "serving"
+    state.begin_switch("a", "sw-stop")
+    state.stop()
+    assert state.status()["phase"] == "stopped"
+    assert state.status()["active_engine"] is None
+    assert state.acquire() is None
+    saved = json.loads(state_file.read_text(encoding="utf-8"))
+    assert saved == {"active_engine": None, "stopped": True}
+
+    # A front restart must not resurrect the old configured engine.
+    restarted = FrontState(cfg)
+    assert restarted.status()["phase"] == "stopped"
+    assert restarted.acquire() is None
+    restarted.begin_switch(None, "sw-start")
+    restarted.activate("b")
+    assert restarted.status()["phase"] == "serving"
+    assert json.loads(state_file.read_text(encoding="utf-8")) == {
+        "active_engine": "b", "stopped": False}
+
+
 class _Resp:
     def __init__(self, data, status=200):
         self._data = data
