@@ -1154,7 +1154,13 @@ function _sdRenderCards(scope) {
         <div class="sd-chips">${ids.map(id => _sdChip(id, _cardLabel(id, map), borrowed.includes(id), 'pin')).join('')}</div>`;
     }).join('');
     const off = layout.overallRowsHidden || [];
-    const rows = _kitRows('overallTab');
+    let rows = _kitRows('overallTab');
+    // Multi-engine mode replaces the provider-labelled Throughput history
+    // with the live Active engine card; do not offer a toggle for a row that
+    // cannot render in this mode.
+    if (window.EngineMode && EngineMode.isMultiEngine()) {
+      rows = rows.filter(r => r[0] !== 'throughput');
+    }
     el.innerHTML = `
       <div class="sd-sh"><h3>Sections on this page</h3><span class="meta">${rows.filter(r => !off.includes(r[0])).length} of ${rows.length} shown</span></div>
       <div class="sd-chips">${rows.map(r => _sdChip(r[0], r[1], !off.includes(r[0]), 'row')).join('')}</div>

@@ -248,6 +248,10 @@
       M.explicitMode = M.mode;
       applyShell();
       if (typeof checkConfig === 'function') checkConfig();
+      if (typeof renderSettingsPanel === 'function'
+          && document.getElementById('settingsOverlay')?.classList.contains('open')) {
+        renderSettingsPanel();
+      }
       applyVisibility();
       renderHeader();
       renderPanel();
