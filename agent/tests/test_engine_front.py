@@ -166,6 +166,19 @@ async def test_draining_rejects_new_requests(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_intentional_stop_reports_engine_stopped(tmp_path):
+    app, _seen = _front_fixture(tmp_path)
+    async with app.router.lifespan_context(app):
+        app.state.front.stop()
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://front") as c:
+            r = await c.post("/v1/chat/completions", json={"model": "swift-qwen4"})
+    assert r.status_code == 503
+    assert r.json()["error"]["type"] == "engine_stopped"
+    assert "stopped" in r.json()["error"]["message"]
+
+
+@pytest.mark.asyncio
 async def test_management_routes_are_not_proxied(tmp_path):
     app, seen = _front_fixture(tmp_path)
     async with app.router.lifespan_context(app):

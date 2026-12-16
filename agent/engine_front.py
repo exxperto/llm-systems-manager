@@ -501,7 +501,14 @@ def create_app(config: dict, *, client: Optional[httpx.AsyncClient] = None) -> F
             )
         engine = state.acquire()
         if engine is None:
-            resp = _openai_error("engine is switching; retry shortly", 503, "engine_switching")
+            if state.phase == "stopped":
+                resp = _openai_error(
+                    "engine is stopped; start an engine from LLM Control", 503, "engine_stopped")
+            elif state.phase == "failed":
+                resp = _openai_error(
+                    "no engine is available; check LLM Control", 503, "engine_unavailable")
+            else:
+                resp = _openai_error("engine is switching; retry shortly", 503, "engine_switching")
             resp.headers["Retry-After"] = str(state.retry_after_s)
             return resp
 
