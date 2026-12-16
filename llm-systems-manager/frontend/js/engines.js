@@ -102,6 +102,14 @@
     return reg.label || reg.id;
   }
 
+  function actionSummary(job, byId) {
+    const from = job.from_engine ? engineLabel(byId[job.from_engine]) : null;
+    const target = engineLabel(byId[job.target_engine]);
+    if (job.kind === 'stop') return 'stopped ' + (from || 'engine');
+    if (!from) return 'started ' + target;
+    return from + ' → ' + target;
+  }
+
   function render() {
     const root = $('enginesRoot');
     const d = S.data;
@@ -199,9 +207,7 @@
           </div>
           ${jobs.length ? `
             <div class="sub" style="margin-top:10px;">
-              Last action: <b>${esc(jobs[0].status)}</b> · ${esc(jobs[0].phase)} · ${jobs[0].kind === 'stop'
-                ? `stopped ${esc(engineLabel(byId[jobs[0].from_engine]))}`
-                : `${esc(engineLabel(byId[jobs[0].from_engine]))} → ${esc(engineLabel(byId[jobs[0].target_engine]))}`}
+              Last action: <b>${esc(jobs[0].status)}</b> · ${esc(jobs[0].phase)} · ${esc(actionSummary(jobs[0], byId))}
               ${jobs[0].error ? `<span style="color:var(--crit);"> · ${esc(jobs[0].error)}</span>` : ''}
               ${jobs[0].rollback_error ? `<span style="color:var(--crit);"> · rollback: ${esc(jobs[0].rollback_error)}</span>` : ''}
               <span class="sub">(${esc(jobs[0].id)})</span>
