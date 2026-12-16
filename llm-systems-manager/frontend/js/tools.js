@@ -959,8 +959,12 @@ let _toolsTarget = { provider: 'llama', agent: null };   // host the Benchmark/A
       f('/api/agents/list-by-provider').then(j),
       f('/api/reportcard/recent?limit=100').then(j),
       f('/api/tools/runs?limit=100').then(j),
-    ]).then(([agents, rc, runs]) => {
+      f('/api/tools/providers').then(j),
+      f('/api/engine-overview').then(j),
+    ]).then(([agents, rc, runs, registry, overview]) => {
       if (agents.status === 'fulfilled') _toolsApplyAgents(agents.value);
+      if (registry.status === 'fulfilled') _toolsApplyProviders(registry.value.providers);
+      if (overview.status === 'fulfilled') _toolsApplyEngineOverview(overview.value);
       if (rc.status === 'fulfilled') _toolsRc = rc.value.cards || [];
       if (runs.status === 'fulfilled') {
         _toolsRuns = runs.value.runs || [];
