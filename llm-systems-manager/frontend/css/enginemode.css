@@ -179,6 +179,7 @@
 body.single-host-engine #subTabBtnAdminRouting,
 body.single-host-engine #admin-routing,
 body.single-host-engine #subTabBtnDashAll,
+body.single-host-engine #dash-all,
 body.single-host-engine #toolsLauncher [data-tool="quality"] { display: none !important; }
 body.single-host-engine [data-act="updateall"],
 body.single-host-engine [data-act="approveall"],

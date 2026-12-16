@@ -52,6 +52,8 @@ _UNIT_RE = re.compile(r"^[A-Za-z0-9_.@-]+\.service$")
 _SUPPORTED_TYPES = ("vllm", "basalt")
 _LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 REGISTER_HELPER = "/usr/local/libexec/llm-engine-register.py"
+DEFAULT_REGISTRY_PATH = "/etc/llm-systems-agent/engines.json"
+_ENGINE_UNIT_CANDIDATE_RE = re.compile(r"^(vllm|basalt)([-_@].*)?\.service$")
 _ctx = None
 _control: "EngineControl | None" = None
 
@@ -373,7 +375,7 @@ def _installed_service_units() -> list[str]:
     out = []
     for line in (r.stdout or "").splitlines():
         parts = line.split()
-        if parts and parts[0].endswith(".service"):
+        if parts and _ENGINE_UNIT_CANDIDATE_RE.match(parts[0]):
             out.append(parts[0])
     return sorted(set(out))[:500]
 
@@ -551,6 +553,7 @@ class EngineControl:
             "default_urls": {"vllm": "http://127.0.0.1:8001",
                              "basalt": "http://127.0.0.1:8080"},
             "units": units,
+            "web_registration": self.registry_path == DEFAULT_REGISTRY_PATH,
         }
 
     def update_registry(self, engine_id: str, body: Any) -> dict:
@@ -564,6 +567,10 @@ class EngineControl:
             raise EngineControlError("registration body must be an object")
         if body.get("id") not in (None, engine_id):
             raise EngineControlError("engine id in the body must match the URL", 400)
+        if self.registry_path != DEFAULT_REGISTRY_PATH:
+            raise EngineControlError(
+                "UI engine registration requires the default registry path; "
+                "use the local root CLI for a custom registry", 409)
         payload = dict(body)
         payload["id"] = engine_id
         try:
@@ -607,11 +614,17 @@ class EngineControl:
             written = self.register_runner(helper_payload)
             new_registry = self.load_registry()
             self._write_front_configs(groups, new_registry)
+            front_errors = []
             for group in groups.values():
                 err = self._configure_running_front(group, new_registry)
                 if err:
                     self.log.warning("registered %s but front config push failed for %s: %s",
                                      engine_id, group["id"], err)
+                    front_errors.append(f"{group['id']}: {err}")
+            if front_errors:
+                raise EngineControlError(
+                    "registration was saved, but the live front rejected the new configuration: "
+                    + "; ".join(front_errors), 503)
             return written
 
     def add_member(self, group_id: str, engine_id: str, payload: Optional[dict] = None) -> dict:

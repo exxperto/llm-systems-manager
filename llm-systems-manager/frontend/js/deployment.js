@@ -1,7 +1,7 @@
 // Read-only deployment profile: engine-only single-host surfaces hide features
 // that need multiple hosts, a generic gateway or llama.cpp provider pages.
 (function () {
-  const P = window.__DEPLOYMENT_PROFILE__ || {};
+  let P = window.__DEPLOYMENT_PROFILE__ || {};
   const $ = id => document.getElementById(id);
   const hide = (el, on) => { if (el) el.style.display = on ? 'none' : ''; };
 
@@ -30,8 +30,13 @@
     if (!P.single_host_engine) return;
     // Admin Gateway, pool/pins and Model Autopilot are not usable with an
     // exclusive engine group; the stable engine front is the only API.
-    ['subTabBtnAdminRouting', 'admin-routing', 'subTabBtnDashAll',
+    ['subTabBtnAdminRouting', 'admin-routing', 'subTabBtnDashAll', 'dash-all',
       'apHelpBtn'].forEach(id => hide($(id), true));
+    if (typeof _activeTab !== 'undefined' && _activeTab === 'dashboard'
+        && typeof _subTabState !== 'undefined' && _subTabState.dashboard === 'all'
+        && typeof switchSubTab === 'function') {
+      switchSubTab('dashboard', 'energy');
+    }
     // Report Card is local-only for the registered model: no cross-host
     // comparison and no standard reference-preset replacement.
     ['rcCompare', 'rcCompareHost', 'rcSubmitWrap'].forEach(id => hide($(id), true));
@@ -60,6 +65,10 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', apply);
   else apply();
   setTimeout(apply, 800);
+  fetch('/api/deployment-profile', { headers: { Accept: 'application/json' } })
+    .then(r => (r.ok ? r.json() : null))
+    .then(d => { if (d && d.ok) { P = d; if (window.DeploymentProfile) window.DeploymentProfile.profile = d; apply(); } })
+    .catch(() => {});
   const launcher = $('toolsLauncher');
   if (launcher && window.MutationObserver) {
     new MutationObserver(applyToolsProfile).observe(launcher, { childList: true, subtree: true });

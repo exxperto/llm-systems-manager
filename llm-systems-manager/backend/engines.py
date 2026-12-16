@@ -7,13 +7,19 @@ returns its response. Nothing about a switch is stored only in the manager.
 
 from __future__ import annotations
 
+import json
+import os
 import time
+from pathlib import Path
 from typing import Optional
 
 from flask import Response, jsonify, request as flask_request
 
 _GROUP_CACHE: dict[str, tuple[float, set[str]]] = {}
 _GROUP_CACHE_TTL_S = 15.0
+_PROFILE_PATH: "Path | None" = None
+_PROFILE_CACHE: dict = {"at": 0.0, "data": None}
+_PROFILE_CACHE_TTL_S = 15.0
 
 
 def grouped_types_from_state(state: dict) -> set[str]:
@@ -97,6 +103,12 @@ def _agent_engine_state(agent: dict) -> "dict | None":
     return data if isinstance(data, dict) else None
 
 
+def set_profile_path(path) -> None:
+    global _PROFILE_PATH
+    _PROFILE_PATH = Path(path) if path else None
+    _PROFILE_CACHE.update(at=0.0, data=None)
+
+
 def engine_overview_payload() -> dict:
     """Groups and active engines for the UI mode switch and active-engine card."""
     import agent_registry  # type: ignore
@@ -106,15 +118,19 @@ def engine_overview_payload() -> dict:
         agents = {}
     groups = []
     grouped_types: set[str] = set()
+    attempted = False
+    reachable = False
     for aid, agent in agents.items():
         if agent.get("status") != "approved":
             continue
         caps = agent.get("capabilities") or {}
         if not (caps.get("vllm") or caps.get("basalt")):
             continue
+        attempted = True
         state = _agent_engine_state(agent)
         if state is None:
             continue
+        reachable = True
         registry = {str(r.get("id")): r for r in (state.get("registry") or [])
                     if isinstance(r, dict) and r.get("id")}
         fronts = state.get("fronts") or {}
@@ -182,11 +198,43 @@ def engine_overview_payload() -> dict:
         "ok": True,
         "groups": groups,
         "grouped_types": sorted(grouped_types),
+        "reachable": reachable if attempted else True,
     }
 
 
-def deployment_profile_payload() -> dict:
-    """Read-only product profile used to hide multi-host/legacy surfaces."""
+def _read_profile_file() -> "dict | None":
+    if _PROFILE_PATH is None:
+        return None
+    try:
+        data = json.loads(_PROFILE_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) and data.get("ok") else None
+
+
+def _write_profile_file(profile: dict) -> None:
+    if _PROFILE_PATH is None:
+        return
+    try:
+        _PROFILE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        tmp = _PROFILE_PATH.with_suffix(".tmp")
+        tmp.write_text(json.dumps(profile, sort_keys=True) + "\n", encoding="utf-8")
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, _PROFILE_PATH)
+    except OSError:
+        pass
+
+
+def deployment_profile_payload(use_cache: bool = True) -> dict:
+    """Read-only product profile used to hide multi-host/legacy surfaces.
+
+    The last good profile is cached in memory and on disk: a transient agent
+    timeout must never bring the legacy Gateway/Autopilot surfaces back.
+    """
+    now = time.time()
+    if use_cache and _PROFILE_CACHE.get("data") is not None:
+        if (now - float(_PROFILE_CACHE.get("at") or 0)) < _PROFILE_CACHE_TTL_S:
+            return dict(_PROFILE_CACHE["data"])
     import agent_registry  # type: ignore
     try:
         agents = (agent_registry.load_agents() or {}).get("agents") or {}
@@ -195,9 +243,13 @@ def deployment_profile_payload() -> dict:
     approved = [a for a in agents.values()
                 if isinstance(a, dict) and a.get("status") == "approved"]
     overview = engine_overview_payload()
+    if not overview.get("reachable", True):
+        fallback = _PROFILE_CACHE.get("data") or _read_profile_file()
+        if fallback:
+            return dict(fallback)
     single_host = len(approved) <= 1
     has_groups = bool(overview.get("groups"))
-    return {
+    profile = {
         "ok": True,
         "single_host": single_host,
         "engine_groups": has_groups,
@@ -207,6 +259,25 @@ def deployment_profile_payload() -> dict:
         "gateway_available": False,
         "autopilot_available": False,
     }
+    if overview.get("reachable", True):
+        _PROFILE_CACHE.update(at=now, data=profile)
+        _write_profile_file(profile)
+    return dict(profile)
+
+
+def page_deployment_profile() -> dict:
+    """Profile for server-rendered page globals: cached, never a blocking probe."""
+    now = time.time()
+    if _PROFILE_CACHE.get("data") is not None:
+        if (now - float(_PROFILE_CACHE.get("at") or 0)) < _PROFILE_CACHE_TTL_S:
+            return dict(_PROFILE_CACHE["data"])
+        # Keep the page fast for short bursts; the endpoint refreshes it.
+        return dict(_PROFILE_CACHE["data"])
+    cached = _read_profile_file()
+    if cached:
+        _PROFILE_CACHE.update(at=now, data=cached)
+        return dict(cached)
+    return deployment_profile_payload()
 
 
 def _agent(agent_id: str) -> Optional[dict]:
@@ -252,6 +323,8 @@ def _admin(ctx):
 
 
 def register_routes(app, ctx) -> None:
+    set_profile_path(Path(ctx.data_dir) / "deployment_profile.json")
+
     def _guard(agent_id: str, path: str, method: str = "GET", body=None, timeout: float = 30.0):
         deny = _admin(ctx)
         if deny is not None:

@@ -68,8 +68,11 @@ def test_web_registration_validates_mapping_and_forbids_auth_file(tmp_path, monk
         validate_web_record(dict(rec, model_map={}))
     with pytest.raises(ValueError, match="unsupported registration field"):
         validate_web_record(dict(rec, auth_file="/etc/shadow"))
+    with pytest.raises(ValueError, match="unit must be named"):
+        validate_web_record(dict(rec, unit="ssh.service"))
 
     monkeypatch.setattr(engine_registry, "_check_unit", lambda unit: None)
+    monkeypatch.setattr(engine_registry, "_check_web_unit", lambda unit: None)
     reg, sudo = str(tmp_path / "engines.json"), str(tmp_path / "sudoers")
     written = register_web_record(rec, registry_path=reg, sudoers_path=sudo)
     assert written["actual_models"] == ["swift-qwen4-35b-a3b-w4a16"]

@@ -1575,6 +1575,10 @@ if $DO_UPDATE; then
        && [[ -f /etc/sudoers.d/llm-systems-agent ]]; then
     echo
     echo "── Refreshing sudoers + svcconfig helper ───────────────────────────────"
+    # The root-owned engine registration helper must exist before the new
+    # sudoers rule is installed; self-update never runs this privileged branch.
+    $SUDO install -D -m 0755 -o root -g root \
+      "$SRC_DIR/engine_registry.py" /usr/local/libexec/llm-engine-register.py
     _apply_sudoers_and_wrapper || exit 1
   fi
 

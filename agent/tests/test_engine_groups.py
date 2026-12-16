@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 import engine_registry
+import engine_groups
 from engine_groups import EngineControl, EngineControlError
 
 
@@ -333,10 +334,11 @@ def test_failed_front_restore_does_not_leave_front_draining(tmp_path):
     assert h.front.phase == "failed"
 
 
-def test_web_registration_uses_helper_writes_registry_and_validates_groups(tmp_path):
+def test_web_registration_uses_helper_writes_registry_and_validates_groups(tmp_path, monkeypatch):
     h = Harness(tmp_path)
     h.make_group()
     sudo = str(tmp_path / "engine-sudoers")
+    monkeypatch.setattr(engine_groups, "DEFAULT_REGISTRY_PATH", str(h.registry_path))
 
     def runner(payload):
         rec = engine_registry.write_registry(h.registry_path, sudo, "llmsys", payload)
@@ -365,7 +367,7 @@ def test_web_registration_uses_helper_writes_registry_and_validates_groups(tmp_p
     assert Path(h.registry_path).read_text(encoding="utf-8") == before
     with pytest.raises(EngineControlError, match="cannot change unit"):
         h.control.update_registry("basalt-main", {
-            "type": "basalt", "unit": "other.service", "url": "http://127.0.0.1:8080",
+            "type": "basalt", "unit": "basalt-other.service", "url": "http://127.0.0.1:8080",
             "models": ["swift-qwen4"], "actual_models": ["Qwen4-35B-A3B-NVFP4"],
             "model_map": {"Qwen4-35B-A3B-NVFP4": "swift-qwen4"},
         })

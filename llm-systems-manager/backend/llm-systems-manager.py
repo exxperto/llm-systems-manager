@@ -1184,7 +1184,7 @@ def index():
     globals_js = (
         f"window.__MGR_AGENT={_safe_js(agent_registry.self_agent_id())};"
         f"window.__AE_WS_URL__={_safe_js(proxies.ae_ws_url_for_browser())};"
-        f"window.__DEPLOYMENT_PROFILE__={_safe_js(engines.deployment_profile_payload())};"
+        f"window.__DEPLOYMENT_PROFILE__={_safe_js(engines.page_deployment_profile())};"
     )
     html = html.replace("</head>", f"<script>{globals_js}</script>\n</head>", 1)
     # Brand palette → :root vars consumed by the header logo, so the logged-in

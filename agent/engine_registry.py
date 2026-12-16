@@ -203,6 +203,12 @@ def validate_web_record(rec: dict) -> dict:
     if not rec.get("model_map"):
         raise ValueError("model_map is required for actual model ids")
     norm = validate_record(rec)
+    stem = norm["unit"][:-len(".service")]
+    etype = norm["type"]
+    if not (stem == etype or stem.startswith(etype + "-")
+            or stem.startswith(etype + "_") or stem.startswith(etype + "@")):
+        raise ValueError(
+            f"unit must be named {etype}-*.service (or {etype}.service) for engine type {etype}")
     models = set(norm.get("models") or [])
     actual = set(norm.get("actual_models") or [])
     mapping = norm.get("model_map") or {}
@@ -218,11 +224,42 @@ def validate_web_record(rec: dict) -> dict:
     return norm
 
 
+def _helper_agent_user() -> str:
+    """The invoking sudo user (set by sudo), never a caller-supplied field."""
+    user = os.environ.get("SUDO_USER") or WEB_AGENT_USER
+    if not _USER_RE.match(user) or user == "root":
+        raise ValueError("could not determine the agent user for engine sudoers")
+    return user
+
+
+def _check_web_unit(unit: str) -> None:
+    """The registered unit must exist and must not be writable by the agent."""
+    try:
+        r = subprocess.run(
+            ["systemctl", "show", "-p", "FragmentPath", "--value", unit],
+            capture_output=True, text=True, timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError) as e:
+        raise ValueError(f"could not inspect systemd unit {unit}: {e}")
+    path = (r.stdout or "").strip()
+    if r.returncode != 0 or not path:
+        raise ValueError(f"systemd unit is not installed: {unit}")
+    try:
+        p = Path(path).resolve()
+        st = p.stat()
+    except OSError as e:
+        raise ValueError(f"systemd unit file is unavailable: {e}")
+    if st.st_uid != 0 or (st.st_mode & 0o022):
+        raise ValueError(
+            f"systemd unit file {p} must be root-owned and not group/world-writable")
+
+
 def register_web_record(payload: dict, *, registry_path: str = DEFAULT_REGISTRY,
                         sudoers_path: str = DEFAULT_SUDOERS,
                         agent_user: str = WEB_AGENT_USER) -> dict:
     norm = validate_web_record(payload)
     _check_unit(norm["unit"])
+    _check_web_unit(norm["unit"])
     return write_registry(registry_path, sudoers_path, agent_user, norm)
 
 
@@ -313,7 +350,7 @@ def main(argv: list[str] | None = None) -> int:
                 payload = json.loads(raw.decode("utf-8"))
             except (UnicodeDecodeError, ValueError) as e:
                 raise ValueError(f"invalid registration JSON: {e}")
-            rec = register_web_record(payload)
+            rec = register_web_record(payload, agent_user=_helper_agent_user())
             print(json.dumps(rec, ensure_ascii=False))
         elif args.cmd == "register":
             if not args.skip_unit_check:

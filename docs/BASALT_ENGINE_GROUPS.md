@@ -304,8 +304,10 @@ Registration is deliberately not a generic root shell:
   (`/usr/local/libexec/llm-engine-register.py register-stdin`) through one exact
   sudoers rule; the helper takes one bounded JSON object on stdin and always
   uses the fixed registry/sudoers paths and agent user;
-- only installed `.service` units, types `vllm` and `basalt`, loopback URLs and
-  valid model metadata are accepted; duplicate id/unit/URL conflicts and
+- only installed root-owned `.service` units named `vllm-*.service` /
+  `basalt-*.service` (or exactly `vllm.service` / `basalt.service`), types
+  `vllm` and `basalt`, loopback URLs and valid model metadata are accepted;
+  duplicate id/unit/URL conflicts and
   unsupported fields are rejected;
 - the form requires stable API alias(es), actual model ID(s) and a native →
   served model mapping; the mapping can be left empty to derive
@@ -322,6 +324,8 @@ Registration is deliberately not a generic root shell:
 The root-owned helper and exact sudoers rule are installed by the agent
 installer; the agent-owned `/opt/llm-systems-agent/engine_registry.py` is not
 given a sudo rule, so the unprivileged agent cannot gain arbitrary root access.
+The helper derives the sudoers user from `SUDO_USER` (the actual agent user),
+never from browser input.
 
 ## Engine-centric interface (the only operating mode)
 
