@@ -202,6 +202,11 @@ _ROUTES: tuple = (
 )
 
 
+def set_context(ctx) -> None:
+    """Context lives in basalt.py; kept for providers.configure_all symmetry."""
+    return None
+
+
 def register_routes(app) -> None:
     for method, path, handler in _ROUTES:
         app.add_api_route(path, handler, methods=[method])
