@@ -1184,6 +1184,7 @@ def index():
     globals_js = (
         f"window.__MGR_AGENT={_safe_js(agent_registry.self_agent_id())};"
         f"window.__AE_WS_URL__={_safe_js(proxies.ae_ws_url_for_browser())};"
+        f"window.__RUNTIME_MODE__={_safe_js(engines.stored_runtime_mode())};"
     )
     html = html.replace("</head>", f"<script>{globals_js}</script>\n</head>", 1)
     # Brand palette → :root vars consumed by the header logo, so the logged-in
@@ -4511,6 +4512,7 @@ _AUDIT_LABELS: dict[str, str] = {
     "engine.group.save": "Saved an engine group on a host",
     "engine.member.add": "Added an engine to a host group",
     "engine.member.remove": "Removed an engine from a host group",
+    "runtime_mode.set": "Changed the operating mode (multi-host / multi-engine)",
     "lms.load-prefs.save": "Saved LM Studio load preferences", "lms.load-prefs.delete": "Removed LM Studio load preferences",
     "autotune.batch": "Started an overnight autotune batch",
     "autotune.batch-cancel": "Cancelled an overnight autotune batch",
@@ -4656,6 +4658,7 @@ _AUDIT_ROUTES += [
      "engine.member.add", "agent.engine"),
     ("DELETE", re.compile(r"^/api/agents/(?P<t>[^/]+)/engine-groups/[^/]+/members/[^/]+$"),
      "engine.member.remove", "agent.engine"),
+    ("POST", re.compile(r"^/api/runtime-mode$"), "runtime_mode.set", "config.settings"),
 ]
 _AUDIT_ROUTES += [
     ("POST", re.compile(rf"^/api/admin/{re.escape(_p)}-pins$"), f"config.{_p}-pins", "config.pins")

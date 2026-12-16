@@ -26,6 +26,20 @@ def test_records_and_narrow_sudoers(tmp_path):
     assert "basalt-main" not in open(sudo, encoding="utf-8").read()
 
 
+def test_actual_models_and_model_map_roundtrip(tmp_path):
+    reg = str(tmp_path / "engines.json")
+    sudo = str(tmp_path / "sudoers")
+    write_registry(reg, sudo, "llmsys", {
+        "id": "basalt-main", "type": "basalt", "unit": "basalt-main.service",
+        "url": "http://127.0.0.1:8080", "models": ["swift-qwen4"],
+        "actual_models": ["Qwen4-35B-A3B-NVFP4"],
+        "model_map": {"Qwen4-35B-A3B-NVFP4": "swift-qwen4"},
+    })
+    row = read_registry(reg)[0]
+    assert row["actual_models"] == ["Qwen4-35B-A3B-NVFP4"]
+    assert row["model_map"] == {"Qwen4-35B-A3B-NVFP4": "swift-qwen4"}
+
+
 @pytest.mark.parametrize("patch", [
     {"url": "http://10.0.0.5:8000"},
     {"unit": "evil.service; rm -rf /"},

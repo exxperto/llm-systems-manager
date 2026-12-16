@@ -7,13 +7,18 @@ returns its response. Nothing about a switch is stored only in the manager.
 
 from __future__ import annotations
 
+import json
+import os
 import time
+from pathlib import Path
 from typing import Optional
 
 from flask import Response, jsonify, request as flask_request
 
 _GROUP_CACHE: dict[str, tuple[float, set[str]]] = {}
 _GROUP_CACHE_TTL_S = 15.0
+_MODE_PATH: "Path | None" = None
+_VALID_MODES = ("multi_host", "multi_engine")
 
 
 def grouped_types_from_state(state: dict) -> set[str]:
@@ -80,6 +85,146 @@ def grouped_engine_types(agent: Optional[dict], now: "float | None" = None,
     return types
 
 
+def set_runtime_mode_path(path) -> None:
+    """Point the presentation-mode store at the manager data directory."""
+    global _MODE_PATH
+    _MODE_PATH = Path(path) if path is not None else None
+
+
+def stored_runtime_mode() -> "str | None":
+    """The explicitly chosen mode, or None while the default is auto-detected."""
+    if _MODE_PATH is None:
+        return None
+    try:
+        data = json.loads(_MODE_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError, AttributeError):
+        return None
+    mode = data.get("mode") if isinstance(data, dict) else None
+    return mode if mode in _VALID_MODES else None
+
+
+def save_runtime_mode(mode: str) -> str:
+    if mode not in _VALID_MODES:
+        raise ValueError(f"mode must be one of {', '.join(_VALID_MODES)}")
+    if _MODE_PATH is None:
+        raise RuntimeError("runtime mode store is not configured")
+    _MODE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp = _MODE_PATH.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"mode": mode}, sort_keys=True) + "\n", encoding="utf-8")
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, _MODE_PATH)
+    return mode
+
+
+def _agent_engine_state(agent: dict) -> "dict | None":
+    import agent_registry  # type: ignore
+    token = agent.get("token") or ""
+    if not token:
+        return None
+    r, _tried, _err = agent_registry.agent_request(
+        "GET", agent, "/engines/state",
+        headers={"Authorization": f"Bearer {token}"}, timeout=2)
+    if r is None or r.status_code != 200:
+        return None
+    try:
+        data = r.json() or {}
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def engine_overview_payload() -> dict:
+    """Groups and active engines for the UI mode switch and active-engine card."""
+    import agent_registry  # type: ignore
+    try:
+        agents = (agent_registry.load_agents() or {}).get("agents") or {}
+    except Exception:
+        agents = {}
+    groups = []
+    grouped_types: set[str] = set()
+    for aid, agent in agents.items():
+        if agent.get("status") != "approved":
+            continue
+        caps = agent.get("capabilities") or {}
+        if not (caps.get("vllm") or caps.get("basalt")):
+            continue
+        state = _agent_engine_state(agent)
+        if state is None:
+            continue
+        registry = {str(r.get("id")): r for r in (state.get("registry") or [])
+                    if isinstance(r, dict) and r.get("id")}
+        fronts = state.get("fronts") or {}
+        jobs = state.get("jobs") or []
+        for group in state.get("groups") or []:
+            if not isinstance(group, dict):
+                continue
+            gid = str(group.get("id") or "")
+            front = fronts.get(gid) or {}
+            engines = []
+            for member in group.get("members") or []:
+                if not isinstance(member, dict):
+                    continue
+                eid = str(member.get("engine_id") or "")
+                rec = registry.get(eid) or {}
+                etype = str(rec.get("type") or "")
+                if etype:
+                    grouped_types.add(etype)
+                engines.append({
+                    "id": eid,
+                    "type": etype,
+                    "label": str(rec.get("label") or eid),
+                    "models": list(rec.get("models") or []),
+                    "actual_models": list(rec.get("actual_models") or []),
+                    "model_map": dict(rec.get("model_map") or {}),
+                    "required_models": list(member.get("required_models") or []),
+                    "min_free_vram_mib": int(member.get("min_free_vram_mib") or 0),
+                })
+            running_job = next(
+                (j for j in jobs if isinstance(j, dict) and j.get("group") == gid
+                 and j.get("status") == "running"), None)
+            active_rec = registry.get(str(front.get("active_engine") or "")) or {}
+            live = {}
+            try:
+                import provider_state  # type: ignore
+                wrap = provider_state.STORE.get(str(active_rec.get("type") or ""), aid) or {}
+                block = ((wrap.get("sample") or {}).get(str(active_rec.get("type") or ""))
+                         or {})
+                live = {k: block.get(k) for k in (
+                    "state", "model", "requests_running", "requests_waiting",
+                    "tokens_per_second", "prompt_tokens_per_second", "kv_cache_usage_pct",
+                ) if block.get(k) is not None}
+            except Exception:
+                live = {}
+            groups.append({
+                "agent_id": aid,
+                "hostname": agent.get("hostname") or aid[:8],
+                "group_id": gid,
+                "public_listen": group.get("public_listen") or "",
+                "public_models": list(group.get("public_models") or []),
+                "gpu": group.get("gpu"),
+                "phase": front.get("phase") or "unavailable",
+                "active_engine": front.get("active_engine"),
+                "inflight": int(front.get("inflight") or 0),
+                "last_error": front.get("last_error"),
+                "last_committed": (state.get("last_committed") or {}).get(gid),
+                "running": gid in (state.get("running_groups") or []),
+                "job": ({k: running_job.get(k) for k in
+                         ("id", "status", "phase", "target_engine", "from_engine")}
+                        if running_job else None),
+                "live": live,
+                "engines": engines,
+            })
+    explicit = stored_runtime_mode()
+    mode = explicit or ("multi_engine" if groups else "multi_host")
+    return {
+        "ok": True,
+        "mode": mode,
+        "explicit_mode": explicit,
+        "groups": groups,
+        "grouped_types": sorted(grouped_types),
+    }
+
+
 def _agent(agent_id: str) -> Optional[dict]:
     try:
         import agent_registry  # type: ignore
@@ -123,6 +268,8 @@ def _admin(ctx):
 
 
 def register_routes(app, ctx) -> None:
+    set_runtime_mode_path(Path(ctx.data_dir) / "runtime_mode.json")
+
     def _guard(agent_id: str, path: str, method: str = "GET", body=None, timeout: float = 30.0):
         deny = _admin(ctx)
         if deny is not None:
@@ -179,3 +326,33 @@ def register_routes(app, ctx) -> None:
                     return jsonify({"ok": False, "error": "switch job belongs to another group"}), 404
             return response
         return response
+
+    @app.route("/api/engine-overview", methods=["GET"])
+    def engine_overview():
+        return jsonify(engine_overview_payload())
+
+    @app.route("/api/runtime-mode", methods=["GET"])
+    def runtime_mode_get():
+        explicit = stored_runtime_mode()
+        return jsonify({
+            "ok": True, "mode": explicit, "explicit_mode": explicit,
+            "modes": [
+                {"id": "multi_host", "label": "Multi-host"},
+                {"id": "multi_engine", "label": "Multi-engine"},
+            ],
+        })
+
+    @app.route("/api/runtime-mode", methods=["POST"])
+    def runtime_mode_post():
+        deny = ctx.require_admin()
+        if deny is not None:
+            return deny
+        body = flask_request.get_json(silent=True) or {}
+        mode = str(body.get("mode") or "").strip()
+        if mode not in _VALID_MODES:
+            return jsonify({"ok": False, "error": "mode must be multi_host or multi_engine"}), 400
+        try:
+            saved = save_runtime_mode(mode)
+        except (OSError, RuntimeError, ValueError) as e:
+            return jsonify({"ok": False, "error": str(e)}), 500
+        return jsonify({"ok": True, "mode": saved})

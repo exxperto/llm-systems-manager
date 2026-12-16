@@ -52,6 +52,19 @@ def validate_record(rec: dict) -> dict:
         if not isinstance(models, list) or not all(isinstance(x, str) and x for x in models):
             raise ValueError("models must be a list of non-empty strings")
         out["models"] = list(dict.fromkeys(models))
+    actual_models = rec.get("actual_models")
+    if actual_models is not None:
+        if not isinstance(actual_models, list) or not all(
+                isinstance(x, str) and x.strip() for x in actual_models):
+            raise ValueError("actual_models must be a list of non-empty strings")
+        out["actual_models"] = list(dict.fromkeys(x.strip() for x in actual_models))
+    model_map = rec.get("model_map")
+    if model_map is not None:
+        if not isinstance(model_map, dict) or not all(
+                isinstance(k, str) and k.strip() and isinstance(v, str) and v.strip()
+                for k, v in model_map.items()):
+            raise ValueError("model_map must map native model ids to served model ids")
+        out["model_map"] = {k.strip(): v.strip() for k, v in model_map.items()}
     auth_file = rec.get("auth_file")
     if auth_file:
         out["auth_file"] = str(auth_file)
@@ -197,6 +210,23 @@ def _parse_models(raw: list[str] | None) -> list[str] | None:
     return out
 
 
+def _parse_model_map(raw: list[str] | None) -> dict[str, str] | None:
+    if raw is None:
+        return None
+    out: dict[str, str] = {}
+    for item in raw:
+        for part in item.split(","):
+            if not part.strip():
+                continue
+            if "=" not in part:
+                raise ValueError(f"model-map entry must be native=served: {part!r}")
+            native, served = (x.strip() for x in part.split("=", 1))
+            if not native or not served:
+                raise ValueError(f"model-map entry must be native=served: {part!r}")
+            out[native] = served
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--registry", default=DEFAULT_REGISTRY)
@@ -211,6 +241,10 @@ def main(argv: list[str] | None = None) -> int:
     reg.add_argument("--url", required=True)
     reg.add_argument("--label", default="")
     reg.add_argument("--models", action="append", help="public model id(s), comma-separated")
+    reg.add_argument("--actual-model", action="append", dest="actual_models",
+                     help="actual/display model id(s), comma-separated")
+    reg.add_argument("--model-map", action="append", dest="model_map",
+                     help="native-id=served-model-id, repeatable or comma-separated")
     reg.add_argument("--auth-file", default="")
     reg.add_argument("--gpu", type=int, default=None)
     reg.add_argument("--skip-unit-check", action="store_true",
@@ -233,6 +267,8 @@ def main(argv: list[str] | None = None) -> int:
             rec = write_registry(args.registry, args.sudoers, args.agent_user, {
                 "id": args.id, "type": args.type, "unit": args.unit, "url": args.url,
                 "label": args.label or args.id, "models": _parse_models(args.models),
+                "actual_models": _parse_models(args.actual_models),
+                "model_map": _parse_model_map(args.model_map),
                 "auth_file": args.auth_file, "gpu": args.gpu,
             })
             print(json.dumps(rec, ensure_ascii=False))

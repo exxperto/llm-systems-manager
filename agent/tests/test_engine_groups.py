@@ -65,9 +65,13 @@ class FakeFront:
 def _registry():
     return {"engines": [
         {"id": "vllm-main", "type": "vllm", "unit": "vllm-main.service",
-         "api_url": "http://127.0.0.1:8001", "models": ["swift-qwen4"]},
+         "api_url": "http://127.0.0.1:8001", "models": ["swift-qwen4"],
+         "actual_models": ["swift-qwen4-35b-a3b-w4a16"],
+         "model_map": {"swift-qwen4-35b-a3b-w4a16": "swift-qwen4"}},
         {"id": "basalt-main", "type": "basalt", "unit": "basalt-main.service",
-         "api_url": "http://127.0.0.1:8080", "models": ["swift-qwen4"]},
+         "api_url": "http://127.0.0.1:8080", "models": ["swift-qwen4"],
+         "actual_models": ["Qwen4-35B-A3B-NVFP4"],
+         "model_map": {"Qwen4-35B-A3B-NVFP4": "swift-qwen4"}},
     ]}
 
 
@@ -224,6 +228,9 @@ def test_front_config_never_contains_upstream_bearer(tmp_path):
     # Front runs as the same unprivileged service user and needs the injected
     # value, so it is in its 0600 config; the manager/agent state API must hide it.
     assert cfg["upstream_authorization"]["basalt-main"] == "Bearer top-secret"
+    assert cfg["engine_actual_models"]["basalt-main"] == ["Qwen4-35B-A3B-NVFP4"]
+    assert cfg["engine_model_map"]["basalt-main"] == {"Qwen4-35B-A3B-NVFP4": "swift-qwen4"}
+    assert cfg["engine_labels"]["basalt-main"] == "basalt-main"
     state = h.control.state_payload()
     assert "top-secret" not in json.dumps(state)
     assert all("auth_file" not in row for row in state["registry"])

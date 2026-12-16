@@ -105,12 +105,23 @@ sudoers file. It does not create a unit or install an engine.
 ```bash
 sudo python3 /opt/llm-systems-agent/engine_registry.py register \
   --id vllm-main --type vllm --unit vllm-main.service \
-  --url http://127.0.0.1:8001 --gpu 0 --models swift-qwen4
+  --url http://127.0.0.1:8001 --gpu 0 --models swift-qwen4 \
+  --actual-model swift-qwen4-35b-a3b-w4a16 \
+  --model-map swift-qwen4-35b-a3b-w4a16=swift-qwen4
 
 sudo python3 /opt/llm-systems-agent/engine_registry.py register \
   --id basalt-main --type basalt --unit basalt-main.service \
-  --url http://127.0.0.1:8080 --gpu 0 --models swift-qwen4
+  --url http://127.0.0.1:8080 --gpu 0 --models swift-qwen4 \
+  --actual-model Qwen4-35B-A3B-NVFP4 \
+  --model-map Qwen4-35B-A3B-NVFP4=swift-qwen4
 ```
+
+`--models` is the engine's served API alias (the stable client contract).
+`--actual-model` is what `/v1/models` should report as the real connected
+model, and `--model-map native=served` makes that reported id routable: the
+front translates it to the engine's served alias before forwarding. The
+stable alias remains accepted without translation. If the fields are omitted,
+the front falls back to the upstream's own `/v1/models` response.
 
 If the engine requires a key on its loopback API, put the header value in a
 file readable by the agent/front service user and pass `--auth-file`. For
@@ -231,6 +242,58 @@ ungrouped engines. Engines in a group are intentionally excluded from its
 provider/model index: the group front is their public endpoint. Otherwise a
 duplicate public model id would be resolved by provider order and a TTL, which
 would bypass the drain/stop/start protocol.
+
+### What `/v1/models` tells a client
+
+When the active engine has `actual_models` and `model_map` registered, the
+front builds the model list from the operator-declared actual model names
+instead of returning only the stable alias. Each row carries:
+
+- `id` — the active engine's real model identity, e.g. `Qwen4-35B-A3B-NVFP4`
+  or `swift-qwen4-35b-a3b-w4a16`;
+- `engine` (`id`, `type`, `label`), `engine_id`, `engine_type`,
+  `engine_label`;
+- `served_as` — the engine's native served alias;
+- `aliases` — the stable public alias, e.g. `swift-qwen4`;
+- the upstream row's status and any metadata it supplied (context, root, …).
+
+The response also contains `active_engine` and `public_models` at the top
+level. `/v1/models` therefore answers both questions: which engine is
+connected now and which real models it serves. A request that uses the
+reported actual id is translated to `served_as`; requests using the stable
+alias continue to work unchanged. Every proxied response carries
+`X-LLM-Engine` and `X-LLM-Engine-Type` headers so a client can confirm which
+engine answered.
+
+The translation only parses an inference body when it contains a mapped
+actual-model string. Bodies using the stable alias are passed through
+byte-for-byte.
+
+## Operating modes: Multi-host vs Multi-engine
+
+The header has an operating-mode switch. It changes the presentation of the
+same data; it never stops or starts an engine.
+
+- **Multi-host** is the original LSM fleet view: provider pills, provider
+  filters on Overall, provider Dashboards and provider LLM Control tabs. If a
+  provider belongs to an engine group, its tab stays visible in this mode but
+  shows a managed-by-Engines notice and disables provider Start/Stop buttons.
+- **Multi-engine** focuses on switchable engine groups. The header shows the
+  active engine and its native model instead of a `vLLM · down` provider pill;
+  Overall replaces the provider filter with the active-engine card and shows
+  the group's engine set, live throughput/requests/KV, stable endpoint,
+  native models and aliases. Provider tabs for grouped providers are hidden
+  from LLM Control and Dashboards; Engines is the primary control surface.
+
+The mode is stored in `/opt/llm-systems-manager/data/runtime_mode.json`.
+Without an explicit choice the UI defaults to **multi-engine** when at least
+one engine group exists and to **multi-host** otherwise. Only an admin can
+change it. The current preference is returned by
+`GET /api/runtime-mode`; `POST /api/runtime-mode` with
+`{"mode":"multi_engine"}` or `{"mode":"multi_host"}` changes it. The UI also
+uses `GET /api/engine-overview` (signed-in users) for the active engine card;
+the endpoint returns groups, active/standby engines, real model names and the
+latest live sample.
 
 ## 6. API
 

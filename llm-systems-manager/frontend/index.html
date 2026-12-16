@@ -66,7 +66,8 @@ Backend API endpoints consumed:
   <link rel="stylesheet" href="/static/css/tools.css">
   <link rel="stylesheet" href="/static/css/autotune.css">
   <link rel="stylesheet" href="/static/css/energy.css">
-  <link rel="stylesheet" href="/static/css/overall.css">
+<link rel="stylesheet" href="/static/css/overall.css">
+<link rel="stylesheet" href="/static/css/enginemode.css">
   <link rel="stylesheet" href="/static/css/allhosts.css">
   <link rel="stylesheet" href="/static/css/hostpage.css">
   <link rel="stylesheet" href="/static/css/forecast.css">
@@ -142,6 +143,10 @@ Backend API endpoints consumed:
     </script>
     <h1 id="pageTitle">Overall</h1>
     <div class="mc-pills">
+      <div class="mode-switch" id="runtimeModeSwitch" role="group" aria-label="Operating mode">
+        <button type="button" data-runtime-mode="multi_host" aria-pressed="false" title="Original fleet view: providers across multiple hosts">Multi-host</button>
+        <button type="button" data-runtime-mode="multi_engine" aria-pressed="false" title="Switchable engine groups on one host behind one stable endpoint">Multi-engine</button>
+      </div>
       <div id="serverStateBanner" class="state-banner state-unknown" style="padding:2px;border-bottom:none;">
         <div class="state-pill"><span id="serverStateIcon">●</span> <span id="serverStateText">LLCPP · checking...</span></div>
       </div>
@@ -150,6 +155,9 @@ Backend API endpoints consumed:
       </div>
       <div id="vllmStateBanner" class="state-banner state-unknown" style="padding:2px;border-bottom:none;display:none;">
         <div class="state-pill"><span id="vllmStateIcon">●</span> <span id="vllmStateText">VLLM · —</span></div>
+      </div>
+      <div id="engineStateBanner" class="state-banner state-unknown">
+        <div class="state-pill"><span id="engineStateIcon">●</span> <span id="engineStateText">Engines · checking...</span></div>
       </div>
     </div>
     <div class="tb-right">
@@ -1372,6 +1380,7 @@ Measurements are the newest Benchmark · Live run per host. A run older than the
   <section class="row" data-row="servers">
     <button type="button" class="row-hd" data-row-fold>LLM servers</button>
     <div class="panels">
+      <section class="panel" data-card="srv-engine" data-title="Active engine" data-kit-table><div class="p-body" id="ov-b-engine"></div></section>
       <section class="panel" data-card="srv-llama" data-title="llama.cpp server" data-kit-table><div class="p-body" id="ov-b-srv-llama"></div></section>
       <section class="panel" data-card="srv-lms" data-title="LM Studio server" data-kit-table><div class="p-body" id="ov-b-srv-lms"></div></section>
       <section class="panel" data-card="srv-vllm" data-title="vLLM server" data-kit-table><div class="p-body" id="ov-b-srv-vllm"></div></section>
@@ -1545,6 +1554,10 @@ Measurements are the newest Benchmark · Live run per host. A run older than the
         <span class="llm-drag" title="Drag to reorder" onclick="event.stopPropagation();">⠿</span>
       </div>
       <div class="llm-section-body">
+        <div id="vllmEngineManagedNote" class="engine-managed-note" hidden>
+          <span>This vLLM is managed by an engine group. Start, stop and switch it from Engines; the provider buttons below are unavailable.</span>
+          <button type="button" class="mcbtn mcbtn-ghost mcbtn-sm" onclick="openEnginesView()">Open Engines</button>
+        </div>
         <div class="llm-toolbar">
           <button class="mcbtn mcbtn-ghost mcbtn-sm" id="vllmBtnStart"   onclick="vllmServerAction('start')"><span class="ic">▶</span> Start</button>
           <button class="mcbtn mcbtn-ghost mcbtn-sm" id="vllmBtnStop"    onclick="vllmServerAction('stop')"><span class="ic">■</span> Stop</button>
@@ -2308,6 +2321,7 @@ Measurements are the newest Benchmark · Live run per host. A run older than the
 <script src="/static/js/energy.js"></script>
 <script src="/static/js/forecast.js"></script>
 <script src="/static/js/overall.js"></script>
+<script src="/static/js/enginemode.js"></script>
 <script src="/static/js/lib/hosts-view.js"></script>
 <script src="/static/js/allhosts.js"></script>
 <script src="/static/js/lib/host-view.js"></script>

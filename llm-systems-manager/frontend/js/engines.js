@@ -167,7 +167,8 @@
                     <span class="sub">${esc(r.type)}</span>
                   </div>
                   <div class="sub" style="margin-top:5px;">${esc(r.unit)} · ${esc(r.api_url)}</div>
-                  <div class="sub" style="margin-top:4px;">required: ${esc((m.required_models || []).join(', '))} · min free VRAM ${esc(m.min_free_vram_mib || 0)} MiB</div>
+                  <div class="sub" style="margin-top:4px;">model: ${esc((r.actual_models || []).join(', ') || 'native model metadata not set')}</div>
+                  <div class="sub" style="margin-top:4px;">API alias: ${esc((m.required_models || []).join(', '))} · min free VRAM ${esc(m.min_free_vram_mib || 0)} MiB</div>
                   <div class="llm-toolbar" style="margin-top:10px;">
                     ${isActive
                       ? `<button class="mcbtn mcbtn-ghost mcbtn-sm" onclick="enginesSwitch('${esc(g.id).replace(/'/g, '')}','${esc(m.engine_id).replace(/'/g, '')}')" ${running ? 'disabled' : ''}>Restart active</button>`

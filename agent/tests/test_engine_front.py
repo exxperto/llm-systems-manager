@@ -174,6 +174,60 @@ async def test_public_auth_and_internal_key_injection(tmp_path):
     assert seen["auth"] == "Bearer upstream-secret"
 
 
+@pytest.mark.asyncio
+async def test_models_report_actual_model_and_requests_translate(tmp_path):
+    seen = {"post_models": [], "headers": {}}
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/models":
+            return httpx.Response(200, json={
+                "object": "list",
+                "data": [{"id": "swift-qwen4", "object": "model",
+                          "root": "/models/hf/swift-qwen4-35b-a3b-w4a16"}],
+            })
+        if request.url.path == "/v1/chat/completions":
+            seen["post_models"].append(json.loads(request.content)["model"])
+            return httpx.Response(200, json={"ok": True})
+        return httpx.Response(404)
+
+    upstream_client = httpx.AsyncClient(transport=httpx.MockTransport(upstream))
+    app = create_app({
+        "upstreams": {"basalt-main": "http://127.0.0.1:8080",
+                      "vllm-main": "http://127.0.0.1:8001"},
+        "active_engine": "basalt-main",
+        "public_models": ["swift-qwen4"],
+        "engine_actual_models": {
+            "basalt-main": ["Qwen4-35B-A3B-NVFP4"],
+            "vllm-main": ["swift-qwen4-35b-a3b-w4a16"],
+        },
+        "engine_model_map": {
+            "basalt-main": {"Qwen4-35B-A3B-NVFP4": "swift-qwen4"},
+            "vllm-main": {"swift-qwen4-35b-a3b-w4a16": "swift-qwen4"},
+        },
+        "engine_labels": {"basalt-main": "Basalt", "vllm-main": "vLLM"},
+        "engine_types": {"basalt-main": "basalt", "vllm-main": "vllm"},
+    }, client=upstream_client)
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://front") as c:
+            models = await c.get("/v1/models")
+            native = await c.post("/v1/chat/completions",
+                                  json={"model": "Qwen4-35B-A3B-NVFP4", "messages": []})
+            alias = await c.post("/v1/chat/completions",
+                                 json={"model": "swift-qwen4", "messages": []})
+    body = models.json()
+    assert models.status_code == 200
+    assert [m["id"] for m in body["data"]] == ["Qwen4-35B-A3B-NVFP4"]
+    assert body["data"][0]["engine"] == {
+        "id": "basalt-main", "type": "basalt", "label": "Basalt"}
+    assert body["data"][0]["aliases"] == ["swift-qwen4"]
+    assert body["data"][0]["served_as"] == "swift-qwen4"
+    assert body["active_engine"]["id"] == "basalt-main"
+    assert models.headers["x-llm-engine"] == "basalt-main"
+    assert native.status_code == 200 and alias.status_code == 200
+    assert seen["post_models"] == ["swift-qwen4", "swift-qwen4"]
+
+
 @pytest.mark.skipif(not hasattr(asyncio, "start_unix_server"),
                     reason="Unix sockets are unavailable on this platform")
 @pytest.mark.asyncio

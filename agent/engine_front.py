@@ -23,7 +23,7 @@ from urllib.parse import unquote
 import httpx
 import uvicorn
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
 
 log = logging.getLogger("llm-systems-engine-front")
@@ -85,6 +85,84 @@ def _inference_path_allowed(method: str, path: str) -> bool:
     return False
 
 
+def _synthesize_model_list(state: "FrontState", engine: str,
+                           upstream_payload: dict) -> Optional[dict]:
+    """Return the active engine's actual model names, with stable aliases attached.
+
+    The native upstream /v1/models lists its served alias only. The front knows
+    the operator-declared actual models for the active engine, so it reports
+    those names as ids and keeps the aliases in each row. Requests using a
+    reported id are translated back to the engine's served id before proxying.
+    """
+    actual = state.actual_models(engine)
+    if not actual or not isinstance(upstream_payload, dict):
+        return None
+    rows = [r for r in (upstream_payload.get("data") or []) if isinstance(r, dict)]
+    by_id = {str(r.get("id")): r for r in rows if r.get("id")}
+    mapping = state.model_map(engine)
+    info = state.engine_info(engine)
+    public_aliases = sorted(set(state.public_models))
+    data = []
+    for idx, actual_id in enumerate(actual):
+        served = mapping.get(actual_id)
+        base = {}
+        if served and served in by_id:
+            base = dict(by_id[served])
+        elif idx < len(rows):
+            base = dict(rows[idx])
+        elif rows:
+            base = dict(rows[0])
+        base["id"] = actual_id
+        base["object"] = "model"
+        base["engine"] = dict(info)
+        base["engine_id"] = engine
+        base["engine_type"] = info.get("type") or ""
+        base["engine_label"] = info.get("label") or engine
+        if served:
+            base["served_as"] = served
+        aliases = sorted({x for x in [*public_aliases, served] if x})
+        if aliases:
+            base["aliases"] = aliases
+        if not base.get("status"):
+            base["status"] = {"value": "loaded"}
+        if not base.get("owned_by"):
+            base["owned_by"] = info.get("label") or engine
+        data.append(base)
+    payload = dict(upstream_payload)
+    payload["data"] = data
+    payload["active_engine"] = dict(info)
+    if public_aliases:
+        payload["public_models"] = public_aliases
+    return payload
+
+
+def _rewrite_served_model(body: bytes, mapping: dict[str, str]) -> bytes:
+    """Translate a reported actual model id to the active engine's served id.
+
+    Bodies that do not mention any mapped id are returned byte-for-byte, so the
+    stable alias path and large prompts do not pay for JSON re-serialisation.
+    """
+    if not body or not mapping:
+        return body
+    try:
+        text = body.decode("utf-8")
+    except UnicodeDecodeError:
+        return body
+    if not any(native in text for native in mapping):
+        return body
+    try:
+        obj = json.loads(text)
+    except ValueError:
+        return body
+    if not isinstance(obj, dict):
+        return body
+    model = obj.get("model")
+    if not isinstance(model, str) or model not in mapping:
+        return body
+    obj["model"] = mapping[model]
+    return json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
 class ControlConflict(Exception):
     pass
 
@@ -101,6 +179,19 @@ class FrontState:
             str(k): str(v) for k, v in (config.get("upstream_authorization") or {}).items()
             if v
         }
+        self.engine_labels = {str(k): str(v) for k, v in
+                              (config.get("engine_labels") or {}).items() if v}
+        self.engine_types = {str(k): str(v) for k, v in
+                             (config.get("engine_types") or {}).items() if v}
+        self.engine_actual_models = {
+            str(k): [str(x) for x in (v or []) if x]
+            for k, v in (config.get("engine_actual_models") or {}).items()
+        }
+        self.engine_model_map = {
+            str(k): {str(n): str(s) for n, s in (v or {}).items() if n and s}
+            for k, v in (config.get("engine_model_map") or {}).items()
+        }
+        self.public_models = [str(x) for x in (config.get("public_models") or []) if x]
         self.retry_after_s = max(1, int(config.get("retry_after_s") or 5))
         self.state_file = str(config.get("state_file") or "")
         self.active: Optional[str] = self._persisted_active()
@@ -151,6 +242,21 @@ class FrontState:
             return False
         return hashlib.sha256(token.encode("utf-8")).hexdigest().lower() in self.public_keys
 
+    def engine_info(self, engine: Optional[str]) -> dict:
+        if not engine:
+            return {}
+        return {
+            "id": engine,
+            "type": self.engine_types.get(engine) or "",
+            "label": self.engine_labels.get(engine) or engine,
+        }
+
+    def actual_models(self, engine: str) -> list[str]:
+        return list(self.engine_actual_models.get(engine) or [])
+
+    def model_map(self, engine: str) -> dict[str, str]:
+        return dict(self.engine_model_map.get(engine) or {})
+
     def begin_switch(self, expected_active: Optional[str], switch_id: Optional[str]) -> None:
         if self.phase == "draining":
             raise ControlConflict("a switch is already draining requests")
@@ -192,6 +298,22 @@ class FrontState:
             self.upstream_authorization = {
                 str(k): str(v) for k, v in payload["upstream_authorization"].items() if v
             }
+        if isinstance(payload.get("engine_labels"), dict):
+            self.engine_labels = {str(k): str(v) for k, v in payload["engine_labels"].items() if v}
+        if isinstance(payload.get("engine_types"), dict):
+            self.engine_types = {str(k): str(v) for k, v in payload["engine_types"].items() if v}
+        if isinstance(payload.get("engine_actual_models"), dict):
+            self.engine_actual_models = {
+                str(k): [str(x) for x in (v or []) if x]
+                for k, v in payload["engine_actual_models"].items()
+            }
+        if isinstance(payload.get("engine_model_map"), dict):
+            self.engine_model_map = {
+                str(k): {str(n): str(s) for n, s in (v or {}).items() if n and s}
+                for k, v in payload["engine_model_map"].items()
+            }
+        if isinstance(payload.get("public_models"), list):
+            self.public_models = [str(x) for x in payload["public_models"] if x]
         if self.active not in self.upstreams:
             self.active = None
             if self.phase == "serving":
@@ -361,10 +483,47 @@ def create_app(config: dict, *, client: Optional[httpx.AsyncClient] = None) -> F
         base = state.upstreams[engine]
         query = request.url.query
         url = f"{base}{request.url.path}" + (f"?{query}" if query else "")
+        headers = _forward_headers(request, state, engine)
+        engine_headers = {
+            "X-LLM-Engine": engine,
+            "X-LLM-Engine-Type": state.engine_types.get(engine) or "",
+        }
+        if request.method == "GET" and request.url.path == "/v1/models" \
+                and state.actual_models(engine):
+            try:
+                upstream = await client_obj.get(url, headers=headers)
+            except asyncio.CancelledError:
+                release_once()
+                raise
+            except Exception as e:
+                release_once()
+                log.warning("front models dial failed for %s: %s", engine, type(e).__name__)
+                return _openai_error("active engine is unavailable", 502, "upstream_unavailable")
+            try:
+                payload = upstream.json()
+                synth = _synthesize_model_list(state, engine, payload) if upstream.status_code == 200 else None
+                if synth is not None:
+                    response = JSONResponse(synth, status_code=upstream.status_code,
+                                            headers={**engine_headers,
+                                                     "X-LLM-Active-Models": ",".join(state.actual_models(engine))})
+                else:
+                    response = Response(
+                        upstream.content, status_code=upstream.status_code,
+                        headers={**engine_headers, "content-type": upstream.headers.get("content-type")
+                                                     or "application/json"})
+            finally:
+                release_once()
+            return response
+
         has_body = request.method in _BODY_METHODS or bool(request.headers.get("content-length"))
-        content = request.stream() if has_body else None
+        content = None
         try:
-            headers = _forward_headers(request, state, engine)
+            mapping = state.model_map(engine)
+            if request.method == "POST" and mapping:
+                raw_body = await request.body()
+                content = _rewrite_served_model(raw_body, mapping)
+            elif has_body:
+                content = request.stream()
             upstream_req = client_obj.build_request(
                 request.method, url, headers=headers, content=content)
             upstream = await client_obj.send(upstream_req, stream=True)
@@ -390,7 +549,7 @@ def create_app(config: dict, *, client: Optional[httpx.AsyncClient] = None) -> F
 
         response = StreamingResponse(
             body(), status_code=upstream.status_code,
-            headers=_response_headers(upstream),
+            headers={**_response_headers(upstream), **engine_headers},
             background=BackgroundTask(release_once),
         )
         return response

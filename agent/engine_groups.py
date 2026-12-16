@@ -103,6 +103,21 @@ def _validate_engine(rec: Any) -> dict:
         if not isinstance(models, list) or not all(isinstance(x, str) and x for x in models):
             raise EngineControlError(f"models for {eid} must be a list of non-empty strings")
         out["models"] = list(models)
+    if "actual_models" in rec:
+        actual = rec.get("actual_models")
+        if not isinstance(actual, list) or not all(
+                isinstance(x, str) and x.strip() for x in actual):
+            raise EngineControlError(
+                f"actual_models for {eid} must be a list of non-empty strings")
+        out["actual_models"] = list(dict.fromkeys(x.strip() for x in actual))
+    if "model_map" in rec:
+        model_map = rec.get("model_map")
+        if not isinstance(model_map, dict) or not all(
+                isinstance(k, str) and k.strip() and isinstance(v, str) and v.strip()
+                for k, v in model_map.items()):
+            raise EngineControlError(
+                f"model_map for {eid} must map native ids to served model ids")
+        out["model_map"] = {k.strip(): v.strip() for k, v in model_map.items()}
     if rec.get("auth_file"):
         out["auth_file"] = str(rec["auth_file"])
     if "gpu" in rec and rec.get("gpu") is not None:
@@ -203,6 +218,10 @@ def normalise_group(gid: str, raw: Any, registry: dict[str, dict],
                 f"{eid} must require every public model of the group")
         if rec.get("models") is not None and not set(required).issubset(set(rec["models"])):
             raise EngineControlError(f"{eid} is not configured for required models {required}")
+        mapped = set((rec.get("model_map") or {}).values())
+        if not mapped.issubset(set(required)):
+            raise EngineControlError(
+                f"{eid} model_map targets {sorted(mapped - set(required))} which are not required models")
         try:
             min_free = int(m.get("min_free_vram_mib") or 0)
         except (TypeError, ValueError):
@@ -529,15 +548,33 @@ class EngineControl:
         config_path, sock = self._front_paths(gid)
         host, port = _listen_parts(group["public_listen"])
         upstreams = {}
+        engine_labels = {}
+        engine_types = {}
+        engine_actual_models = {}
+        engine_model_map = {}
         for m in group["members"]:
             rec = registry.get(m["engine_id"])
             if rec:
                 upstreams[m["engine_id"]] = rec["api_url"]
+                engine_labels[m["engine_id"]] = rec.get("label") or m["engine_id"]
+                engine_types[m["engine_id"]] = rec.get("type") or ""
+                engine_actual_models[m["engine_id"]] = list(rec.get("actual_models") or [])
+                required = set(m.get("required_models") or [])
+                engine_model_map[m["engine_id"]] = {
+                    native: served
+                    for native, served in (rec.get("model_map") or {}).items()
+                    if served in required
+                }
         return {
             "group": gid,
             "listen_host": host,
             "listen_port": port,
             "upstreams": upstreams,
+            "engine_labels": engine_labels,
+            "engine_types": engine_types,
+            "engine_actual_models": engine_actual_models,
+            "engine_model_map": engine_model_map,
+            "public_models": list(group.get("public_models") or []),
             "active_engine": self._state.get("last_committed", {}).get(gid),
             "public_api_keys_sha256": group.get("public_api_keys_sha256") or [],
             "upstream_authorization": self._upstream_authorization(
@@ -566,6 +603,11 @@ class EngineControl:
                 "upstreams": cfg["upstreams"],
                 "public_api_keys_sha256": cfg["public_api_keys_sha256"],
                 "upstream_authorization": cfg["upstream_authorization"],
+                "engine_labels": cfg["engine_labels"],
+                "engine_types": cfg["engine_types"],
+                "engine_actual_models": cfg["engine_actual_models"],
+                "engine_model_map": cfg["engine_model_map"],
+                "public_models": cfg["public_models"],
             })
             return None
         except Exception as e:

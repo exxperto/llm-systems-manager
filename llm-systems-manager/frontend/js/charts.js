@@ -889,6 +889,9 @@ async function checkConfig() {
       switchSubTab('llm', llamaOn ? 'llamacpp' : 'vllm');
     if (_subTabState.llm === 'vllm' && !vllmOn && (llamaOn || lmsOn))
       switchSubTab('llm', llamaOn ? 'llamacpp' : 'lmstudio');
+    if (window.EngineMode && typeof EngineMode.applyVisibility === 'function') {
+      EngineMode.applyVisibility();
+    }
   } catch(e) {
   } finally {
     _release('checkConfig');
@@ -1077,4 +1080,3 @@ document.addEventListener('dblclick', (e) => {
     _syncResetZoomBtn(inst);
   }
 });
-

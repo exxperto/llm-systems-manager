@@ -2397,3 +2397,36 @@ The local front is independent of the manager and exposes no public control
 API. Its private Unix socket is for the agent only. See
 [Basalt and mutually exclusive engines on one host](BASALT_ENGINE_GROUPS.md)
 for host units, local root registration, migration and rollback.
+
+### `GET /api/engine-overview`
+
+Signed-in read-only overview used by the UI mode switch, the header's active
+engine pill and the Overall active-engine card. It returns `mode`
+(`multi_host` or `multi_engine`), `explicit_mode`, `grouped_types` and one row
+per group: host, active/standby engines, native `actual_models`, `model_map`,
+public aliases, front phase, in-flight count, running job and latest live
+sample summary. The default mode is `multi_engine` when any group exists,
+otherwise `multi_host`.
+
+### `GET /api/runtime-mode`
+
+Returns the explicit or `null` stored presentation mode plus the two options.
+
+### `POST /api/runtime-mode`
+
+**Access:** [Admin]. **Body:** `{"mode":"multi_host"}` or
+`{"mode":"multi_engine"}`. Stores the global presentation preference. It does
+not change engine units or the active engine. Mode changes are audited as
+`runtime_mode.set`.
+
+### Engine front `/v1/models`
+
+The stable front returns the active engine's real model list when the engine
+registry declares `actual_models` and `model_map` (registered with
+`--actual-model` / `--model-map`). Each row's `id` is the real model id, with
+`engine`, `engine_id`, `engine_type`, `engine_label`, `served_as` and
+`aliases` (the stable public id). The top level adds `active_engine` and
+`public_models`. Requests naming a reported real id are translated to
+`served_as`; the stable alias remains accepted. Inference responses carry
+`X-LLM-Engine` / `X-LLM-Engine-Type`. Without declared actual models the front
+passes the upstream's own `/v1/models` through unchanged.
