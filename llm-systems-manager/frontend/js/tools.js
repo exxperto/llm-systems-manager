@@ -22,8 +22,11 @@
   let _toolsActivityAgents = {};   // agent_id -> tools running on it
   let _toolsUnqueueable = new Set(); // busy agents whose tools/state cannot be read (never queued against)
   let _toolsDefaultAgent = {};     // provider -> primary agent id
-  let _toolsByProvider = {};       // provider -> [{agent_id, hostname, is_default}] (#916 target picker)
-  let _toolsTarget = { provider: 'llama', agent: null };   // host the Benchmark/Autotune modules drive (#916)
+let _toolsByProvider = {};       // provider -> [{agent_id, hostname, is_default}] (#916 target picker)
+let _toolsProviders = [];        // provider registry projection: name/label/tools
+let _toolsActiveKeys = new Set(); // provider|agent targets with a serving engine
+let _toolsEngineKeys = new Set(); // provider|agent targets registered in engine groups
+let _toolsTarget = { provider: 'llama', agent: null };   // host the Benchmark/Autotune modules drive (#916)
   let _toolsQueue = {};            // agent_id -> live tool_run rows from the snapshot (#897)
   let _toolsQueueHolds = 0;        // slots holding a job; drives the fast poll
   let _toolsQueueTimer = null;
@@ -99,6 +102,42 @@
     toolsRenderTargetPickers();
   }
 
+  function _toolsApplyProviders(list) {
+    _toolsProviders = Array.isArray(list) ? list : [];
+    if (!_toolsProviders.length) return;
+    _TOOLS_BENCH_PROVIDERS = _toolsProviders
+      .filter(p => (p.tools || []).includes('benchmark')).map(p => p.name);
+    _TOOLS_AUTOTUNE_PROVIDERS = _toolsProviders
+      .filter(p => (p.tools || []).includes('autotune')).map(p => p.name);
+    _TOOLS_HOST_PROVIDERS = [...new Set([..._TOOLS_BENCH_PROVIDERS, ..._TOOLS_AUTOTUNE_PROVIDERS])]
+      .filter(p => p !== 'llama');
+    _toolsProviders.forEach(p => {
+      if (p.label) _TOOLS_PROVIDER_LABEL[p.name] = p.label;
+    });
+    toolsRenderTargetPickers();
+  }
+
+  function _toolsApplyEngineOverview(overview) {
+    const active = new Set();
+    const known = new Set();
+    ((overview && overview.groups) || []).forEach(g => {
+      (g.engines || []).forEach(e => { if (e.type) known.add(e.type + '|' + g.agent_id); });
+      if (g.phase !== 'serving' || !g.active_engine) return;
+      const e = (g.engines || []).find(x => x.id === g.active_engine);
+      if (e && e.type) active.add(e.type + '|' + g.agent_id);
+    });
+    _toolsActiveKeys = active;
+    _toolsEngineKeys = known;
+    if (!_toolsOpenId && active.size && !active.has(_toolsTargetKey())) {
+      const key = [...active].find(k => _TOOLS_BENCH_PROVIDERS.includes(k.split('|')[0]));
+      if (key) {
+        const [p, a] = key.split('|');
+        toolsSetTarget(p, a || null);
+      }
+    }
+    toolsRenderTargetPickers();
+  }
+
   // ── tool target (#916): the provider + host the Benchmark and Autotune modules drive ──
   function toolsTarget() { return { provider: _toolsTarget.provider, agent: _toolsTarget.agent }; }
   // Query string for the tool routes: empty for the default llama host, so llama-only
@@ -112,12 +151,15 @@
   }
   function toolsUrl(path) { return path + toolsTargetQs(path.indexOf('?') >= 0 ? '&' : '?'); }
   // Providers whose runs target one picked host; llama always drives its default host.
-  const _TOOLS_HOST_PROVIDERS = ['lms', 'vllm'];
-  const _TOOLS_AUTOTUNE_PROVIDERS = ['lms', 'vllm'];
-  const _TOOLS_PROVIDER_LABEL = { llama: 'llama.cpp', lms: 'LM Studio', vllm: 'vLLM' };
+  let _TOOLS_BENCH_PROVIDERS = ['llama', 'lms', 'vllm', 'basalt'];
+  let _TOOLS_AUTOTUNE_PROVIDERS = ['llama', 'lms', 'vllm'];
+  let _TOOLS_HOST_PROVIDERS = ['lms', 'vllm', 'basalt'];
+  let _TOOLS_PROVIDER_LABEL = { llama: 'llama.cpp', lms: 'LM Studio', vllm: 'vLLM', basalt: 'Basalt' };
+  const _toolsTargetProviders = () => [...new Set([..._TOOLS_BENCH_PROVIDERS, ..._TOOLS_AUTOTUNE_PROVIDERS, 'llama'])]
+    .filter(p => p !== 'llama' || _TOOLS_BENCH_PROVIDERS.includes('llama') || _TOOLS_AUTOTUNE_PROVIDERS.includes('llama'));
   function toolsSetTarget(provider, agent) {
-    const p = _TOOLS_HOST_PROVIDERS.includes(provider) ? provider : 'llama';
-    _toolsTarget = { provider: p, agent: p === 'llama' ? null : (agent || _toolsDefaultAgent[p] || null) };
+    const p = _toolsTargetProviders().includes(provider) ? provider : 'llama';
+    _toolsTarget = { provider: p, agent: agent || (p === 'llama' ? null : (_toolsDefaultAgent[p] || null)) };
     document.querySelectorAll('select.tools-target').forEach(sel => { sel.value = _toolsTargetKey(); });
   }
   function toolsDefaultAgentFor(provider) { return _toolsDefaultAgent[provider] || null; }
@@ -129,12 +171,22 @@
     const rowsFor = provs => {
       const rows = [];
       if (llama) rows.push({ key: 'llama|', label: 'llama.cpp · ' + (llama.hostname || '') });
-      provs.forEach(p => (_toolsByProvider[p] || []).forEach(a =>
-        rows.push({ key: p + '|' + a.agent_id, label: _TOOLS_PROVIDER_LABEL[p] + ' · ' + (a.hostname || a.agent_id.slice(0, 8)) })));
+      provs.filter(p => p !== 'llama').forEach(p => (_toolsByProvider[p] || []).forEach(a => {
+        const key = p + '|' + a.agent_id, active = _toolsActiveKeys.has(key);
+        const suffix = _toolsEngineKeys.has(key) ? (active ? ' · active' : ' · standby') : '';
+        rows.push({ key, label: _TOOLS_PROVIDER_LABEL[p] + ' · ' + (a.hostname || a.agent_id.slice(0, 8)) + suffix,
+                    active });
+      }));
+      rows.sort((a, b) => (b.active ? 1 : 0) - (a.active ? 1 : 0));
       return rows;
     };
+    const allRows = rowsFor(_toolsTargetProviders());
+    if (allRows.length && !allRows.some(r => r.key === _toolsTargetKey())) {
+      const [p, a] = allRows[0].key.split('|');
+      toolsSetTarget(p, a || null);
+    }
     document.querySelectorAll('select.tools-target').forEach(sel => {
-      const rows = rowsFor(sel.id === 'toolsTargetAt' ? _TOOLS_AUTOTUNE_PROVIDERS : _TOOLS_HOST_PROVIDERS);
+      const rows = rowsFor(sel.id === 'toolsTargetAt' ? _TOOLS_AUTOTUNE_PROVIDERS : _TOOLS_BENCH_PROVIDERS);
       sel.style.display = rows.some(r => r.key !== 'llama|') ? '' : 'none';
       const cur = _toolsTargetKey();
       sel.innerHTML = rows.map(r => `<option value="${TC.esc(r.key)}">${TC.esc(r.label)}</option>`).join('');
@@ -155,7 +207,11 @@
   function _toolsAutotuneTargetFix() {
     const run = _toolsRunningLocal();
     if (run.bench || run.at || run.qg) return;
-    if (_toolsTarget.provider !== 'llama' && !_TOOLS_AUTOTUNE_PROVIDERS.includes(_toolsTarget.provider)) toolsSetTarget('llama', null);
+    if (!_TOOLS_AUTOTUNE_PROVIDERS.includes(_toolsTarget.provider)) {
+      const fallback = _TOOLS_AUTOTUNE_PROVIDERS.find(p => p === 'llama'
+        ? (_toolsByProvider.llama || []).length : (_toolsByProvider[p] || []).length) || 'llama';
+      toolsSetTarget(fallback, null);
+    }
   }
   // Re-open the module that is showing so it reads the newly picked host; a live run keeps its target.
   function _toolsRetarget() {
@@ -169,11 +225,25 @@
   function _toolsEnsureAgents() {
     if (_toolsAgentsLoad || Object.keys(_toolsDefaultAgent).length) return;
     const f = typeof _fetchT === 'function' ? _fetchT : (u => fetch(u));
-    _toolsAgentsLoad = f('/api/agents/list-by-provider')
-      .then(r => (r.ok ? r.json() : null))
+    _toolsAgentsLoad = Promise.all([
+      f('/api/agents/list-by-provider'),
+      f('/api/tools/providers').catch(() => null),
+      f('/api/engine-overview').catch(() => null),
+    ])
+      .then(([agents, registry, overview]) => Promise.all([
+        agents && agents.ok ? agents.json() : null,
+        registry && registry.ok ? registry.json() : null,
+        overview && overview.ok ? overview.json() : null,
+      ]))
       .catch(() => null)
       .then(d => {
-        if (d) { _toolsApplyAgents(d); toolsSyncRunDot(); return; }
+        if (d && d[0]) {
+          _toolsApplyAgents(d[0]);
+          if (d[1]) _toolsApplyProviders(d[1].providers);
+          if (d[2]) _toolsApplyEngineOverview(d[2]);
+          toolsSyncRunDot();
+          return;
+        }
         console.warn('tools gate: agent list failed to load; retrying in 5 s');
         _toolsAgentsLoad = null;
         setTimeout(_toolsEnsureAgents, 5000);

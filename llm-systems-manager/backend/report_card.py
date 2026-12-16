@@ -274,7 +274,7 @@ def _openai_stream_post(url: str, payload: dict, headers=None, timeout=300,
 
 # ── Provider endpoints + power sampling ──────────────────────────────
 
-PROVIDERS = ("llama", "vllm", "lms")
+PROVIDERS = ("llama", "vllm", "lms", "basalt")
 
 
 def _probe_agent(base: str, agent: "dict | None" = None) -> bool:

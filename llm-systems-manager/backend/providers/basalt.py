@@ -111,6 +111,7 @@ SPEC = ProviderSpec(
     gateway_enabled=True,
     sub_tab_keys=("basalt",),
     aggregator=_fleet_aggregate,
+    tools=("benchmark", "reportcard"),
 )
 
 register(SPEC)

@@ -96,6 +96,7 @@ SPEC = ProviderSpec(
     gateway_enabled=True,
     sub_tab_keys=("vllm",),
     aggregator=_fleet_aggregate,
+    tools=("benchmark", "autotune", "reportcard"),
 )
 
 register(SPEC)

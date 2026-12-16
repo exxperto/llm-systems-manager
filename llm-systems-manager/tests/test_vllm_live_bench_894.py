@@ -6,7 +6,7 @@ import manager_mod
 
 
 def test_vllm_is_a_bench_provider():
-    assert bench_live.BENCH_PROVIDERS == ("llama", "lms", "vllm")
+    assert bench_live.BENCH_PROVIDERS == ("llama", "lms", "vllm", "basalt")
 
 
 def test_fleet_hosts_lists_vllm_served_model(monkeypatch):
@@ -74,3 +74,24 @@ def test_vllm_autotune_overlay_routes_are_gone():
     rules = {str(r) for r in manager_mod.app.url_map.iter_rules()}
     assert not any(r.startswith("/api/vllm/autotune/") for r in rules)
     assert {"/api/vllm/bench/run", "/api/vllm/bench/stream", "/api/vllm/bench/cancel"} <= rules
+
+
+def test_tools_provider_registry_exposes_basalt_and_autotune_capability(monkeypatch):
+    manager_mod.app.config["TESTING"] = True
+    c = manager_mod.app.test_client()
+    with c.session_transaction() as s:
+        s["auth_ok"] = True
+        s["role"] = "admin"
+    data = c.get("/api/tools/providers").get_json()
+    by_name = {p["name"]: p for p in data["providers"]}
+    assert by_name["basalt"]["tools"] == ["benchmark", "reportcard"]
+    assert "autotune" in by_name["vllm"]["tools"]
+    assert "quality" in by_name["llama"]["tools"]
+
+
+def test_basalt_is_a_benchmark_provider_but_not_an_autotune_provider():
+    with manager_mod.app.test_request_context("/api/benchmark/live/preflight?provider=basalt"):
+        assert manager_mod._tool_provider("benchmark") == ("basalt", None)
+    with manager_mod.app.test_request_context("/api/llm/autotune/preflight?provider=basalt"):
+        provider, err = manager_mod._tool_provider("autotune")
+        assert provider == "basalt" and "no autotune tools" in err

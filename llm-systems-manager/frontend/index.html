@@ -1550,10 +1550,6 @@ Measurements are the newest Benchmark · Live run per host. A run older than the
         <span class="llm-drag" title="Drag to reorder" onclick="event.stopPropagation();">⠿</span>
       </div>
       <div class="llm-section-body">
-        <div id="vllmEngineManagedNote" class="engine-managed-note" hidden>
-          <span>This vLLM is managed by an engine group. Start, stop and switch it from Engines; the provider buttons below are unavailable.</span>
-          <button type="button" class="mcbtn mcbtn-ghost mcbtn-sm" onclick="openEnginesView()">Open Engines</button>
-        </div>
         <div class="llm-toolbar">
           <button class="mcbtn mcbtn-ghost mcbtn-sm" id="vllmBtnStart"   onclick="vllmServerAction('start')"><span class="ic">▶</span> Start</button>
           <button class="mcbtn mcbtn-ghost mcbtn-sm" id="vllmBtnStop"    onclick="vllmServerAction('stop')"><span class="ic">■</span> Stop</button>
@@ -1690,6 +1686,7 @@ Measurements are the newest Benchmark · Live run per host. A run older than the
             <option value="llama">llama.cpp</option>
             <option value="vllm">vLLM</option>
             <option value="lms">LM Studio</option>
+            <option value="basalt">Basalt</option>
           </select>
         </div>
         <div class="rc-field">
@@ -2335,14 +2332,6 @@ Measurements are the newest Benchmark · Live run per host. A run older than the
     </div>
     <div class="sd-b">
       <section class="sd-sec" id="sdAccount" hidden></section>
-      <section class="sd-sec" id="sdMode" data-admin-only>
-        <div class="sd-sh"><h3>Operating mode</h3><span class="meta" id="sdModeMeta">—</span></div>
-        <div class="mode-switch sd-mode-switch" id="runtimeModeSwitch" role="group" aria-label="Operating mode">
-          <button type="button" data-runtime-mode="multi_host" aria-pressed="false">Multi-host</button>
-          <button type="button" data-runtime-mode="multi_engine" aria-pressed="false">Multi-engine</button>
-        </div>
-        <div class="help">A one-time, installation-wide choice. <b>Multi-host</b> is the original view of providers across machines. <b>Multi-engine</b> focuses on switchable engine groups on one host and their stable endpoint. Changing it does not start or stop an engine.</div>
-      </section>
       <section class="sd-sec" id="sdNoCards" hidden><div class="notice">Card and layout options appear on the Overall and Dashboards pages. This page has no cards.</div></section>
       <section class="sd-sec" id="sdCards"></section>
       <section class="sd-sec" id="sdLayout"></section>

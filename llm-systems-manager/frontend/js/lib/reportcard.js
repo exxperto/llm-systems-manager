@@ -8,7 +8,7 @@
 
 const LEADERBOARD_REPO = 'https://github.com/llmsyscore/llm-report-cards';
 
-const PROVIDER_LABEL = { llama: 'llama.cpp', vllm: 'vLLM', lms: 'LM Studio' };
+const PROVIDER_LABEL = { llama: 'llama.cpp', vllm: 'vLLM', lms: 'LM Studio', basalt: 'Basalt' };
 const SOURCE_LABEL = { psu: 'wall', mac: 'SoC', gpu: 'GPU' };
 
 function fmt(v, digits) {

@@ -3928,6 +3928,9 @@ def _bench_live_conditions_facts(provider: str, model_id: str, bin_path: "Option
     if provider == "vllm":
         from . import vllm_tools
         return vllm_tools.conditions_facts(model_id)
+    if provider == "basalt":
+        from . import basalt_tools
+        return basalt_tools.conditions_facts(model_id)
     return _conditions_facts(model_id, bin_path=bin_path) if bin_path else _conditions_facts(model_id)
 
 

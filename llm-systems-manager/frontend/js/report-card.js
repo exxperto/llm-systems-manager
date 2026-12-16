@@ -676,6 +676,12 @@ function rcDrawTrends(series) {
 }
 
 function rcOnProviderChange() {
+  // Basalt has no standard reference preset yet; it can still run the
+  // "Any loaded model" tracking mode against its active model.
+  if (_rcEl('rcProvider')?.value === 'basalt' && _rcEl('rcMode')?.value === 'standard') {
+    _rcEl('rcMode').value = 'custom';
+    rcOnModeChange();
+  }
   rcLoadAgents();
 }
 

@@ -1,7 +1,7 @@
-// Operating-mode presentation: original multi-host fleet vs switchable engines on one host.
+// Engine-centric presentation: one stable endpoint, explicit active engine.
 (function () {
   const M = {
-    mode: 'multi_host', explicitMode: null, loaded: false, groups: [],
+    loaded: false, groups: [],
     groupedTypes: new Set(), busy: false, timer: null,
   };
   const $ = id => document.getElementById(id);
@@ -11,36 +11,22 @@
   const has = (obj, key) => Object.prototype.hasOwnProperty.call(obj || {}, key);
 
   function setDisplay(el, on) { if (el) el.style.display = on ? '' : 'none'; }
-  function isMultiEngine() { return M.mode === 'multi_engine'; }
-
-  function applyShell() {
-    document.body.classList.toggle('runtime-multi-engine', isMultiEngine());
-    document.body.classList.toggle('runtime-multi-host', !isMultiEngine());
-    document.querySelectorAll('#runtimeModeSwitch [data-runtime-mode]').forEach(btn => {
-      btn.setAttribute('aria-pressed', btn.dataset.runtimeMode === M.mode ? 'true' : 'false');
-    });
-    const meta = $('sdModeMeta');
-    if (meta) meta.textContent = isMultiEngine() ? 'multi-engine' : 'multi-host';
-  }
-
   function applyVisibility() {
     if (!M.loaded) return;
     const hasGroups = M.groups.length > 0;
     setDisplay($('subTabBtnLlmEngines'), hasGroups);
-    const groupedVllm = M.groupedTypes.has('vllm');
-    const hideVllm = isMultiEngine() && groupedVllm;
-    if (hideVllm) {
-      setDisplay($('subTabBtnLlmVllm'), false);
-      setDisplay($('subTabBtnDashVllm'), false);
-    }
-    const note = $('vllmEngineManagedNote');
-    if (note) note.hidden = !groupedVllm;
-    document.body.classList.toggle('has-vllm-group', groupedVllm);
-    if (hideVllm && typeof _subTabState !== 'undefined') {
-      if (_subTabState.llm === 'vllm' && typeof switchSubTab === 'function') {
+    // Provider tabs are the retired multi-host view. Engine groups are the
+    // only inference-control surface now.
+    ['subTabBtnLlmLlamacpp', 'subTabBtnLlmLmstudio', 'subTabBtnLlmVllm',
+      'subTabBtnDashLlamacpp', 'subTabBtnDashLmstudio', 'subTabBtnDashVllm']
+      .forEach(id => setDisplay($(id), false));
+    if (typeof _subTabState !== 'undefined') {
+      if (['llamacpp', 'lmstudio', 'vllm'].includes(_subTabState.llm)
+          && typeof switchSubTab === 'function') {
         switchSubTab('llm', 'engines');
       }
-      if (_subTabState.dashboard === 'vllm' && typeof switchSubTab === 'function') {
+      if (['llamacpp', 'lmstudio', 'vllm'].includes(_subTabState.dashboard)
+          && typeof switchSubTab === 'function') {
         switchSubTab('dashboard', 'all');
       }
     }
@@ -210,7 +196,6 @@
   }
 
   function enforceAllProviders() {
-    if (!isMultiEngine()) return;
     if (window.ovState && window.ovState.prov && window.ovState.prov !== 'all'
         && typeof window.ovSetFilter === 'function') {
       window.ovSetFilter('all');
@@ -234,10 +219,7 @@
       if (!d || d.ok === false) throw new Error((d && d.error) || 'engine overview failed');
       M.groups = Array.isArray(d.groups) ? d.groups : [];
       M.groupedTypes = new Set(d.grouped_types || []);
-      if (typeof d.mode === 'string') M.mode = d.mode;
-      M.explicitMode = d.explicit_mode || null;
       M.loaded = true;
-      applyShell();
       applyVisibility();
       renderHeader();
       renderPanel();
@@ -248,44 +230,6 @@
     schedule();
   }
 
-  async function setMode(mode) {
-    if (M.busy || (mode !== 'multi_host' && mode !== 'multi_engine')) return;
-    M.busy = true;
-    document.querySelectorAll('#runtimeModeSwitch [data-runtime-mode]').forEach(b => { b.disabled = true; });
-    try {
-      const r = await fetch('/api/runtime-mode', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode }),
-      });
-      const d = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
-      M.mode = d.mode || mode;
-      M.explicitMode = M.mode;
-      applyShell();
-      if (typeof checkConfig === 'function') checkConfig();
-      if (typeof renderSettingsPanel === 'function'
-          && document.getElementById('settingsOverlay')?.classList.contains('open')) {
-        renderSettingsPanel();
-      }
-      applyVisibility();
-      renderHeader();
-      renderPanel();
-      if (typeof showToast === 'function') {
-        showToast('Operating mode',
-          M.mode === 'multi_engine'
-            ? 'Multi-engine: active engine and its real model list are now in focus.'
-            : 'Multi-host: original multi-host view restored.',
-          'info');
-      }
-      await refresh();
-    } catch (e) {
-      if (typeof showToast === 'function') showToast('Operating mode', e.message || 'Could not change mode', 'error');
-    } finally {
-      M.busy = false;
-      document.querySelectorAll('#runtimeModeSwitch [data-runtime-mode]').forEach(b => { b.disabled = false; });
-    }
-  }
-
   function openEnginesView() {
     if (typeof switchTab === 'function') switchTab('llm');
     if (typeof switchSubTab === 'function') switchSubTab('llm', 'engines');
@@ -293,25 +237,13 @@
 
   window.openEnginesView = openEnginesView;
   window.EngineMode = {
-    refresh, applyVisibility, setMode,
-    isMultiEngine,
+    refresh, applyVisibility,
+    isMultiEngine: () => true,
     isProviderGrouped: type => M.groupedTypes.has(type),
-    mode: () => M.mode,
     groups: () => M.groups.slice(),
   };
 
   function init() {
-    if (window.__RUNTIME_MODE__ === 'multi_host' || window.__RUNTIME_MODE__ === 'multi_engine') {
-      M.mode = window.__RUNTIME_MODE__;
-    }
-    applyShell();
-    const sw = $('runtimeModeSwitch');
-    if (sw) {
-      sw.addEventListener('click', ev => {
-        const btn = ev.target.closest('[data-runtime-mode]');
-        if (btn) setMode(btn.dataset.runtimeMode);
-      });
-    }
     document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
     refresh();
   }

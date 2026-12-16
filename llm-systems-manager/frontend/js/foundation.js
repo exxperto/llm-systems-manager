@@ -1155,7 +1155,7 @@ function _sdRenderCards(scope) {
     }).join('');
     const off = layout.overallRowsHidden || [];
     let rows = _kitRows('overallTab');
-    // Multi-engine mode replaces the provider-labelled Throughput history
+    // Engine-centric UI replaces the provider-labelled Throughput history
     // with the live Active engine card; do not offer a toggle for a row that
     // cannot render in this mode.
     if (window.EngineMode && EngineMode.isMultiEngine()) {

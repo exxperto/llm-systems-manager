@@ -88,6 +88,7 @@ SPEC = ProviderSpec(
     gateway_enabled=True,
     sub_tab_keys=("llamacpp",),
     aggregator=_fleet_aggregate,
+    tools=("benchmark", "autotune", "reportcard", "quality"),
 )
 
 register(SPEC)

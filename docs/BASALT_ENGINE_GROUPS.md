@@ -291,33 +291,42 @@ All three controls are disabled while another action is running. The group
 header shows the front address, GPU, drain and active engine; the stable alias
 is shown on each engine card rather than as an extra token in the status line.
 
-## Operating modes: Multi-host vs Multi-engine
+## Engine-centric interface (the only operating mode)
 
-The operating-mode switch lives in **Settings** (the gear icon at the top
-right), under **Operating mode**. It is an installation-wide, one-time
-principle choice rather than a toolbar control. It changes the presentation
-of the same data; it never stops or starts an engine.
+The original multi-host provider view and its Multi-host / Multi-engine
+switch have been removed. LSM now presents one engine-centric interface:
 
-- **Multi-host** is the original LSM fleet view: provider pills, provider
-  filters on Overall, provider Dashboards and provider LLM Control tabs. If a
-  provider belongs to an engine group, its tab stays visible in this mode but
-  shows a managed-by-Engines notice and disables provider Start/Stop buttons.
-- **Multi-engine** focuses on switchable engine groups. The header shows the
-  active engine and its native model instead of a `vLLM · down` provider pill;
-  Overall replaces the provider filter with the active-engine card and shows
-  the group's engine set, live throughput/requests/KV, stable endpoint,
-  native models and aliases. Provider tabs for grouped providers are hidden
-  from LLM Control and Dashboards; Engines is the primary control surface.
+- the header shows the active engine and its native model instead of a
+  `vLLM · down` provider pill;
+- Overall replaces provider cards and provider filters with the active-engine
+  card: group engines, native models, stable alias, live throughput/requests/KV
+  and the public endpoint;
+- legacy provider tabs are hidden from LLM Control and Dashboards; **Engines**
+  is the inference-control surface and **Tools** is the measurement surface;
+- there is no runtime-mode preference and no `/api/runtime-mode` endpoint.
+  `GET /api/engine-overview` remains the signed-in read model for the active
+  engine, groups, real model names and latest live sample.
 
-The mode is stored in `/opt/llm-systems-manager/data/runtime_mode.json`.
-Without an explicit choice the UI defaults to **multi-engine** when at least
-one engine group exists and to **multi-host** otherwise. Only an admin can
-change it. The current preference is returned by
-`GET /api/runtime-mode`; `POST /api/runtime-mode` with
-`{"mode":"multi_engine"}` or `{"mode":"multi_host"}` changes it. The UI also
-uses `GET /api/engine-overview` (signed-in users) for the active engine card;
-the endpoint returns groups, active/standby engines, real model names and the
-latest live sample.
+## Tools and the provider registry
+
+Tools no longer keeps its own provider list. `GET /api/tools/providers` is the
+projection of the manager provider registry and lists, for each provider, the
+Tools modules it can actually drive:
+
+| Provider | Tools modules |
+| --- | --- |
+| llama.cpp | benchmark, autotune, reportcard, quality |
+| LM Studio | benchmark, autotune, reportcard |
+| vLLM | benchmark, autotune, reportcard |
+| Basalt | benchmark (live), reportcard (any loaded model) |
+
+Benchmark and Autotune target pickers read this registry and the active engine
+from `/api/engine-overview`. The active engine is preferred; standby engines
+remain visible so the operator knows they must be started/switched from
+Engines first. Basalt's **Benchmark** is the live speed-bench path (there is
+no offline llama-bench or flag autotuner for Basalt). **Report Card** supports
+Basalt in *Any loaded model* mode; Basalt has no standard reference preset.
+Autotune is intentionally absent for Basalt until a Basalt flag tuner exists.
 
 ## 6. API
 

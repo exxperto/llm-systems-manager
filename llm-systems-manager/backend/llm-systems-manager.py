@@ -1184,7 +1184,6 @@ def index():
     globals_js = (
         f"window.__MGR_AGENT={_safe_js(agent_registry.self_agent_id())};"
         f"window.__AE_WS_URL__={_safe_js(proxies.ae_ws_url_for_browser())};"
-        f"window.__RUNTIME_MODE__={_safe_js(engines.stored_runtime_mode())};"
     )
     html = html.replace("</head>", f"<script>{globals_js}</script>\n</head>", 1)
     # Brand palette → :root vars consumed by the header logo, so the logged-in
@@ -3476,6 +3475,22 @@ def agents_list_by_provider():
     return jsonify(out)
 
 
+@app.route("/api/tools/providers", methods=["GET"])
+def tools_providers():
+    """Provider registry projection for Tools: labels and the modules each can drive."""
+    rows = []
+    for name in providers.names():
+        spec = providers.get(name)
+        if spec is None:
+            continue
+        rows.append({
+            "name": name,
+            "label": spec.label,
+            "tools": list(getattr(spec, "tools", ()) or ()),
+        })
+    return jsonify({"ok": True, "providers": rows})
+
+
 @app.route("/api/agents/hosts", methods=["GET"])
 def agents_hosts():
     """Non-admin list of every approved host with its providers and liveness, for any signed-in
@@ -4513,7 +4528,6 @@ _AUDIT_LABELS: dict[str, str] = {
     "engine.group.save": "Saved an engine group on a host",
     "engine.member.add": "Added an engine to a host group",
     "engine.member.remove": "Removed an engine from a host group",
-    "runtime_mode.set": "Changed the operating mode (multi-host / multi-engine)",
     "lms.load-prefs.save": "Saved LM Studio load preferences", "lms.load-prefs.delete": "Removed LM Studio load preferences",
     "autotune.batch": "Started an overnight autotune batch",
     "autotune.batch-cancel": "Cancelled an overnight autotune batch",
@@ -4661,7 +4675,6 @@ _AUDIT_ROUTES += [
      "engine.member.add", "agent.engine"),
     ("DELETE", re.compile(r"^/api/agents/(?P<t>[^/]+)/engine-groups/[^/]+/members/[^/]+$"),
      "engine.member.remove", "agent.engine"),
-    ("POST", re.compile(r"^/api/runtime-mode$"), "runtime_mode.set", "config.settings"),
 ]
 _AUDIT_ROUTES += [
     ("POST", re.compile(rf"^/api/admin/{re.escape(_p)}-pins$"), f"config.{_p}-pins", "config.pins")
@@ -6944,7 +6957,8 @@ draft_candidates.register_routes(app, ctx, db_path=str(DB_PATH), read_ini=_read_
 def _fleet_hosts(provider: "str | None" = "llama") -> list:
     """Approved bench-capable agents for the fleet host picker; None = llama, LM Studio and vLLM hosts together."""
     if provider is None:
-        return _fleet_hosts("llama") + _fleet_hosts("lms") + _fleet_hosts("vllm")
+        return (_fleet_hosts("llama") + _fleet_hosts("lms")
+                + _fleet_hosts("vllm") + _fleet_hosts("basalt"))
     out = []
     spec = providers.get(provider)
     cap_key = spec.capability_key if spec else provider
@@ -6968,6 +6982,12 @@ def _fleet_hosts(provider: "str | None" = "llama") -> list:
             running = v.get("state") == "running"
             row.update({"model": (v.get("model") if running else None) or (ids[0] if (running and ids) else None),
                         "models": ids if running else [], "state": "awake" if running else "idle"})
+        elif provider == "basalt":
+            b = sample.get("basalt") or {}
+            running = b.get("state") == "running"
+            ids = [str(i) for i in (b.get("loaded_models") or []) if i] if running else []
+            row.update({"model": ids[0] if ids else None, "models": ids,
+                        "state": "awake" if running else "idle"})
         else:
             llama = sample.get("llama") or {}
             row.update({"model": providers.llama.clean_display_model(llama.get("model")), "state": llama.get("state")})

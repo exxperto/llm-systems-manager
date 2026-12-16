@@ -2,9 +2,9 @@
 
 import engine_groups  # top-level sibling, configured with the other modules
 
-from . import basalt, lms, llama, lms_tools, terminal, vllm, vllm_tools
+from . import basalt, basalt_tools, lms, llama, lms_tools, terminal, vllm, vllm_tools
 
-_MODULES = (lms, llama, lms_tools, terminal, vllm, vllm_tools, basalt, engine_groups)
+_MODULES = (lms, llama, lms_tools, terminal, vllm, vllm_tools, basalt, basalt_tools, engine_groups)
 
 
 def configure_all(ctx) -> None:

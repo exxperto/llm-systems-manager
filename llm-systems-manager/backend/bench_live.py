@@ -76,7 +76,7 @@ def gen_spread_of(doc: dict) -> Optional[dict]:
 
 _COLS = ("id, run_id, model_id, agent_id, ts, ok, baseline, gen_tps, ppt_tps, latency_s, accept_rate, wh_per_ktok, "
          "config_json, llama_build, provider, gen_spread_json, build_name")
-BENCH_PROVIDERS = ("llama", "lms", "vllm")
+BENCH_PROVIDERS = ("llama", "lms", "vllm", "basalt")
 
 
 def read_run(conn, run_id: str) -> "Optional[tuple[dict, dict]]":

@@ -9,6 +9,7 @@
     llama: { server: 'llama-server', start: '/api/llm/server/start', offline: 'llama-bench' },
     lms:   { server: 'LM Studio server', start: '/api/lmstudio/server/start', offline: false },
     vllm:  { server: 'vLLM server', start: '/api/vllm/server/start', offline: 'vllm-bench' },
+    basalt: { server: 'Basalt server', start: '/api/basalt/server/start', offline: false },
   };
   const pd = () => PROV[prov()] || PROV.llama;
   const serverName = () => pd().server;

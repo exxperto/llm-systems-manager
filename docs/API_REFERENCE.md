@@ -2412,24 +2412,18 @@ for host units, local root registration, migration and rollback.
 
 ### `GET /api/engine-overview`
 
-Signed-in read-only overview used by the UI mode switch, the header's active
-engine pill and the Overall active-engine card. It returns `mode`
-(`multi_host` or `multi_engine`), `explicit_mode`, `grouped_types` and one row
-per group: host, active/standby engines, native `actual_models`, `model_map`,
-public aliases, front phase, in-flight count, running job and latest live
-sample summary. The default mode is `multi_engine` when any group exists,
-otherwise `multi_host`.
+Signed-in read-only overview used by the header's active engine pill, the
+Overall active-engine card and the Tools target picker. It returns
+`grouped_types` and one row per group: host, active/standby engines, native
+`actual_models`, `model_map`, public aliases, front phase, in-flight count,
+running job and latest live sample summary.
 
-### `GET /api/runtime-mode`
+### `GET /api/tools/providers`
 
-Returns the explicit or `null` stored presentation mode plus the two options.
-
-### `POST /api/runtime-mode`
-
-**Access:** [Admin]. **Body:** `{"mode":"multi_host"}` or
-`{"mode":"multi_engine"}`. Stores the global presentation preference. It does
-not change engine units or the active engine. Mode changes are audited as
-`runtime_mode.set`.
+Signed-in projection of the provider registry used by Tools. Each row has
+`name`, `label` and `tools` (for example Basalt: `benchmark`, `reportcard`;
+vLLM: `benchmark`, `autotune`, `reportcard`; llama.cpp adds `quality`). Tools
+target pickers use this list instead of a hard-coded provider list.
 
 ### Engine front `/v1/models`
 

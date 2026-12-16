@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import engines
 import agent_registry
-import pytest
 
 
 def test_grouped_types_from_host_state():
@@ -47,18 +46,7 @@ def test_transient_state_error_keeps_last_grouped_answer(monkeypatch):
     assert engines.grouped_engine_types(agent, now=1100.0) == {"vllm"}
 
 
-def test_runtime_mode_persists_and_rejects_unknown(tmp_path):
-    path = tmp_path / "runtime_mode.json"
-    engines.set_runtime_mode_path(path)
-    assert engines.stored_runtime_mode() is None
-    assert engines.save_runtime_mode("multi_engine") == "multi_engine"
-    assert engines.stored_runtime_mode() == "multi_engine"
-    with pytest.raises(ValueError):
-        engines.save_runtime_mode("something_else")
-    engines.set_runtime_mode_path(None)
-
-
-def test_engine_overview_reports_active_real_model_and_auto_mode(monkeypatch):
+def test_engine_overview_reports_active_real_model(monkeypatch):
     state = {
         "registry": [
             {"id": "vllm-main", "type": "vllm", "label": "vLLM",
@@ -84,9 +72,7 @@ def test_engine_overview_reports_active_real_model_and_auto_mode(monkeypatch):
                          "capabilities": {"vllm": True, "basalt": True}}}
     monkeypatch.setattr(agent_registry, "load_agents", lambda: {"agents": agents})
     monkeypatch.setattr(agent_registry, "agent_request", lambda *a, **k: (Resp(), [], None))
-    engines.set_runtime_mode_path(None)
     d = engines.engine_overview_payload()
-    assert d["mode"] == "multi_engine"
     assert d["grouped_types"] == ["basalt", "vllm"]
     g = d["groups"][0]
     assert g["active_engine"] == "basalt-main"

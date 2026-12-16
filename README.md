@@ -93,7 +93,7 @@ Full list: [Features](docs/FEATURES.md).
 | [Features](docs/FEATURES.md) | Everything that ships, with screenshots |
 | [Architecture](docs/ARCHITECTURE.md) | How the manager, alarm engine and agents fit together, storage and security |
 | [API reference](docs/API_REFERENCE.md) | Every HTTP endpoint, including the OpenAI-compatible gateway |
-| [Basalt and engine groups](docs/BASALT_ENGINE_GROUPS.md) | Basalt, switching vLLM ↔ Basalt on one host, multi-host / multi-engine modes, real model discovery and local setup |
+| [Basalt and engine groups](docs/BASALT_ENGINE_GROUPS.md) | Basalt, switching vLLM ↔ Basalt on one host, the engine-centric UI, Tools provider registry, real model discovery and local setup |
 
 **Updating.** `sudo bash /opt/llm-systems-manager/tools/installer/install.sh --update`, or `brew upgrade` / your package manager. See [Updating](docs/DEPLOYMENT.md#updating).
 

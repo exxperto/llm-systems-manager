@@ -7,18 +7,13 @@ returns its response. Nothing about a switch is stored only in the manager.
 
 from __future__ import annotations
 
-import json
-import os
 import time
-from pathlib import Path
 from typing import Optional
 
 from flask import Response, jsonify, request as flask_request
 
 _GROUP_CACHE: dict[str, tuple[float, set[str]]] = {}
 _GROUP_CACHE_TTL_S = 15.0
-_MODE_PATH: "Path | None" = None
-_VALID_MODES = ("multi_host", "multi_engine")
 
 
 def grouped_types_from_state(state: dict) -> set[str]:
@@ -83,37 +78,6 @@ def grouped_engine_types(agent: Optional[dict], now: "float | None" = None,
         types = previous
     _GROUP_CACHE[aid] = (stamp, types)
     return types
-
-
-def set_runtime_mode_path(path) -> None:
-    """Point the presentation-mode store at the manager data directory."""
-    global _MODE_PATH
-    _MODE_PATH = Path(path) if path is not None else None
-
-
-def stored_runtime_mode() -> "str | None":
-    """The explicitly chosen mode, or None while the default is auto-detected."""
-    if _MODE_PATH is None:
-        return None
-    try:
-        data = json.loads(_MODE_PATH.read_text(encoding="utf-8"))
-    except (OSError, ValueError, AttributeError):
-        return None
-    mode = data.get("mode") if isinstance(data, dict) else None
-    return mode if mode in _VALID_MODES else None
-
-
-def save_runtime_mode(mode: str) -> str:
-    if mode not in _VALID_MODES:
-        raise ValueError(f"mode must be one of {', '.join(_VALID_MODES)}")
-    if _MODE_PATH is None:
-        raise RuntimeError("runtime mode store is not configured")
-    _MODE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    tmp = _MODE_PATH.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"mode": mode}, sort_keys=True) + "\n", encoding="utf-8")
-    os.chmod(tmp, 0o644)
-    os.replace(tmp, _MODE_PATH)
-    return mode
 
 
 def _agent_engine_state(agent: dict) -> "dict | None":
@@ -214,12 +178,8 @@ def engine_overview_payload() -> dict:
                 "live": live,
                 "engines": engines,
             })
-    explicit = stored_runtime_mode()
-    mode = explicit or ("multi_engine" if groups else "multi_host")
     return {
         "ok": True,
-        "mode": mode,
-        "explicit_mode": explicit,
         "groups": groups,
         "grouped_types": sorted(grouped_types),
     }
@@ -268,8 +228,6 @@ def _admin(ctx):
 
 
 def register_routes(app, ctx) -> None:
-    set_runtime_mode_path(Path(ctx.data_dir) / "runtime_mode.json")
-
     def _guard(agent_id: str, path: str, method: str = "GET", body=None, timeout: float = 30.0):
         deny = _admin(ctx)
         if deny is not None:
@@ -335,29 +293,3 @@ def register_routes(app, ctx) -> None:
     @app.route("/api/engine-overview", methods=["GET"])
     def engine_overview():
         return jsonify(engine_overview_payload())
-
-    @app.route("/api/runtime-mode", methods=["GET"])
-    def runtime_mode_get():
-        explicit = stored_runtime_mode()
-        return jsonify({
-            "ok": True, "mode": explicit, "explicit_mode": explicit,
-            "modes": [
-                {"id": "multi_host", "label": "Multi-host"},
-                {"id": "multi_engine", "label": "Multi-engine"},
-            ],
-        })
-
-    @app.route("/api/runtime-mode", methods=["POST"])
-    def runtime_mode_post():
-        deny = ctx.require_admin()
-        if deny is not None:
-            return deny
-        body = flask_request.get_json(silent=True) or {}
-        mode = str(body.get("mode") or "").strip()
-        if mode not in _VALID_MODES:
-            return jsonify({"ok": False, "error": "mode must be multi_host or multi_engine"}), 400
-        try:
-            saved = save_runtime_mode(mode)
-        except (OSError, RuntimeError, ValueError) as e:
-            return jsonify({"ok": False, "error": str(e)}), 500
-        return jsonify({"ok": True, "mode": saved})

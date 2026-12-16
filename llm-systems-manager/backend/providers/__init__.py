@@ -30,6 +30,9 @@ class ProviderSpec:
     sub_tab_keys: tuple = ()
     aggregator: Optional[Callable[[dict[str, dict]], dict]] = None
     card_labels: dict = field(default_factory=dict)
+    # Tools modules this provider can actually drive. The Tools pickers read
+    # this capability list instead of hard-coding their own provider lists.
+    tools: tuple = ()
 
 
 PROVIDERS: dict[str, ProviderSpec] = {}
